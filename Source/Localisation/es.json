@@ -3,6 +3,8 @@
   "displayName": "Español",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "Espectro de salida",
+    "fileDrop": "Suelta un archivo aquí",
     "uiLanguage": "Idioma de la interfaz",
     "presetLabel": "Preset",
     "presetLoad": "Cargar preset",
@@ -13,7 +15,7 @@
     "presetRenameFailed": "No se pudo renombrar el preset.",
     "presetOpenFolder": "Abrir carpeta de presets",
     "abCopy": "Copiar",
-    "tabIn": "Corrección de entrada",
+    "tabIn": "Entrada",
     "tabEq": "EQ",
     "tabStage": "Envolvente",
     "tabDynamics": "Dinámica",

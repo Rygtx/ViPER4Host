@@ -193,16 +193,16 @@ private:
         using namespace theme;
         const auto b = bar();
         bool grOver = false; // 任一频段超出量程
-        g.setColour(c(field));
-        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(c(scope));
+        g.fillRoundedRectangle(b, 9.0f);
 
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
         const float fTicks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000 };
         const char* fLabels[] = { "50", "100", "200", "500", "1k", "2k", "5k", "10k" };
         for (int i = 0; i < 8; ++i)
         {
             const float x = xOf(fTicks[i]);
-            g.setColour(c(outline));
+            g.setColour(c(grid));
             g.fillRect(juce::Rectangle<float>(x, b.getY(), 1.0f, b.getHeight()));
             g.setColour(c(textDim));
             g.drawText(fLabels[i], juce::Rectangle<float>(x - 20.0f, b.getBottom(), 40.0f, 13.0f),
@@ -216,7 +216,7 @@ private:
             const float hi = band == bandCount - 1 ? b.getRight() : xOf(crossValue(band + 1));
             if (band == selected)
             {
-                g.setColour(c(accent).withAlpha(0.12f));
+                g.setColour(c(mint).withAlpha(0.12f));
                 g.fillRect(juce::Rectangle<float>(lo, b.getY(), hi - lo, b.getHeight()));
             }
             // 该频段的实时增益衰减柱（0..-grRange dB -> 柱高），超量程变红
@@ -233,7 +233,7 @@ private:
                     g.fillRect(juce::Rectangle<float>((lo + hi) * 0.5f - 3.0f, b.getBottom() - 4.0f - h, 6.0f, h));
                 }
             }
-            g.setColour(band == selected ? c(accentBright) : c(textDim));
+            g.setColour(band == selected ? c(cream) : c(scale));
             g.drawText(juce::String(band + 1), juce::Rectangle<float>(lo, b.getY(), hi - lo, b.getHeight()),
                 juce::Justification::centred);
         }
@@ -243,10 +243,10 @@ private:
         {
             const float x = xOf(crossValue(cros));
             const bool active = cros == dragCross || cros == hoverCross;
-            g.setColour(active ? c(accentBright) : c(textBright));
+            g.setColour(active ? c(cream) : c(panel));
             g.fillRect(juce::Rectangle<float>(x - 1.0f, b.getY() + 3.0f, 2.0f, b.getHeight() - 6.0f));
             g.fillEllipse(x - 4.5f, b.getCentreY() - 4.5f, 9.0f, 9.0f);
-            g.setColour(c(accent));
+            g.setColour(c(mint));
             g.drawEllipse(x - 4.5f, b.getCentreY() - 4.5f, 9.0f, 9.0f, 1.4f);
         }
 
@@ -262,7 +262,7 @@ private:
         else if (bandGrDb != nullptr)
         {
             // 空闲时右上角显示 GR 量程（右键循环切换），超量程时变红
-            g.setColour(c(grOver ? danger : textDim));
+            g.setColour(c(grOver ? accent : textDim));
             g.drawText("GR " + juce::String(static_cast<int>(grRange)) + " dB",
                 juce::Rectangle<float>(b.getX(), 0.0f, b.getWidth(), b.getY() + 2.0f),
                 juce::Justification::centredRight);

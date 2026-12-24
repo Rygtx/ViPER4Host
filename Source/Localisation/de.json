@@ -3,6 +3,8 @@
   "displayName": "Deutsch",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "Ausgangsspektrum",
+    "fileDrop": "Datei hier ablegen",
     "uiLanguage": "Sprache",
     "presetLabel": "Preset",
     "presetLoad": "Preset laden",
@@ -13,7 +15,7 @@
     "presetRenameFailed": "Preset konnte nicht umbenannt werden.",
     "presetOpenFolder": "Preset-Ordner öffnen",
     "abCopy": "Kopieren",
-    "tabIn": "Eingangskorrektur",
+    "tabIn": "Eingang",
     "tabEq": "EQ",
     "tabStage": "Surround",
     "tabDynamics": "Dynamik",

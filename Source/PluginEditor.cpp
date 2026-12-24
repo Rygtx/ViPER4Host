@@ -1,15 +1,16 @@
 #include "PluginEditor.h"
 #include "Localisation.h"
+#include "Artwork.h"
 
 namespace
 {
-constexpr int defaultWidth = 700;
-constexpr int defaultHeight = 640;
-constexpr int headerHeight = 50;
-constexpr int tabBarHeight = 36;
-constexpr int gap = 10;
-constexpr int rowHeight = 30;
-constexpr int titleHeight = 30; // 与 Theme.h 卡片标题栏高度一致
+constexpr int defaultWidth = 824;
+constexpr int defaultHeight = 612;
+constexpr int headerHeight = 64;
+constexpr int gap = 12;
+constexpr int rowHeight = 36;
+constexpr int filePadHeight = 66;
+constexpr int dialRowHeight = 135;
 constexpr int curveHeight = 230; // EQ / DynEQ 频响图
 constexpr int stripHeight = 60;  // MBC 分频条
 constexpr int siViewHeight = 200; // 立体声声像器场视图
@@ -61,14 +62,6 @@ juce::String labelKey(const juce::String& paramId)
     return paramId;
 }
 
-// "eqBandN"（图形 EQ 频段滑杆）-> N；其他参数（eqEnable、eqBandCount）返回 0。
-int eqBandNumberOf(const juce::String& id)
-{
-    if (!id.startsWith("eqBand"))
-        return 0;
-    const auto suffix = id.substring(6);
-    return suffix.isNotEmpty() && suffix.containsOnly("0123456789") ? suffix.getIntValue() : 0;
-}
 } // namespace
 
 ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioProcessor& processor)
@@ -81,7 +74,15 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
     // 没挂树时拿到的是默认 LnF,主题的圆角数值框/字号全应用不上。
     content_.setSize(defaultWidth, 0);
     viewport_.setViewedComponent(&content_, false);
-    viewport_.setScrollBarsShown(true, true);
+    viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(10);
+    content_.addAndMakeVisible(scope_);
+    scope_.onClick = [this] { resized(); };
+    mascot_ = juce::Drawable::createFromImageData(ViperArtwork::DJ_svg, ViperArtwork::DJ_svgSize);
+    bypass_.setClickingTogglesState(true);
+    bypassAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor_.getParametersState(), "bypass", bypass_);
+    addAndMakeVisible(bypass_);
     addAndMakeVisible(viewport_);
 
     // 频谱分析器初始化：长短两个 Hann 窗 + 静音初始频谱。
@@ -134,7 +135,7 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
     {
         // MBC 本体 + 选中频段的详情行（mbc1*）合并在一个分组里：分频条
         // 下方依次是段数、频段启用等 17 行。选中频段时 selectMbcBand 把
-        // 这些行重新绑到 mbcN*。mbcEnable 是标题折叠开关。
+        // 这些行重新绑到 mbcN*。mbcEnable 是分组开关。
         static const char* bandIds[] = { "Enable", "Threshold", "Ratio", "Knee", "KneeAuto",
             "Gain", "GainAuto", "Attack", "AttackAuto", "Release", "ReleaseAuto", "KneeMulti",
             "MaxAttack", "MaxRelease", "Crest", "Adapt", "NoClip" };
@@ -178,22 +179,20 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
     groups_.back()->grMeter = std::make_unique<v4h::GrMeter>(); // 输出限幅器 GR
     groups_.back()->group.addAndMakeVisible(*groups_.back()->grMeter);
 
-    // 图形对象（curve/strip 等）是各 addGroup 返回后才挂上的，期间各自
-    // 跑过的 refreshCollapse 可能误判"无正文"；这里全部齐备后再统一推导。
-    refreshCollapse();
+    // 先完成所有子控件，再同步一次宿主参数和初始展开状态。
+    for (auto& pg : groups_)
+        if (pg->enableAttachment != nullptr)
+            pg->enableAttachment->sendInitialUpdate();
 
-    // 频段数参数决定显示哪些频段行/分组。
+    // 三个监听器共用一次初始化，避免重复创建频段绑定。
     for (const char* id : { "eqBandCount", "deBandCount", "mbcBandCount" })
     {
         bandCountAttachments_.push_back(std::make_unique<juce::ParameterAttachment>(
             *processor_.getParametersState().getParameter(id),
-            [this](float) { updateBandVisibility(); }, nullptr));
-        bandCountAttachments_.back()->sendInitialUpdate();
+            [this](float) { updateBands(); }, nullptr));
     }
+    updateBands();
 
-    titleLabel_.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-    titleLabel_.setJustificationType(juce::Justification::centredLeft);
-    languageLabel_.setJustificationType(juce::Justification::centredRight);
     for (const auto& option : v4h::localisation::availableLanguages())
         languageBox_.addItem(option.displayName, static_cast<int>(languageBox_.getNumItems()) + 1);
     languageBox_.onChange = [this] { selectLanguage(); };
@@ -228,24 +227,23 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
 
     for (int i = 0; i < numPages; ++i)
     {
+        pageButtons_[i].category = i;
         pageButtons_[i].setClickingTogglesState(true);
         pageButtons_[i].setRadioGroupId(1);
         pageButtons_[i].onClick = [this, i] {
+            scrollY_[(size_t) currentPage_] = viewport_.getViewPositionY();
             currentPage_ = i;
             resized();
+            viewport_.setViewPosition(0, scrollY_[(size_t) i]);
         };
         addAndMakeVisible(pageButtons_[i]);
     }
     pageButtons_[0].setToggleState(true, juce::dontSendNotification);
-    refreshTabDots(); // 页签先于各开关初值出现，这里补一次点亮
+    refreshTabDots();
 
     // viewport/content 已在构造函数开头挂树(滑块数值框依赖它)。
-    addAndMakeVisible(titleLabel_);
-    addAndMakeVisible(languageLabel_);
     addAndMakeVisible(languageBox_);
     setResizable(true, false);
-    // 顶栏（标题 + 预设 + A/B + 语言）固定占 686px，最小宽度 690 刚好放下；
-    // 更窄时预设/语言下拉会互挤、A/B 按钮被挤出画外。
     setResizeLimits(690, 240, 1920, 2160);
     // 恢复记住的窗口尺寸（由定时器在用户停止拖拽边框约 1 秒后保存）。
     auto& uiState = processor_.getParametersState().state;
@@ -337,6 +335,8 @@ void ViPER4HostAudioProcessorEditor::pullMetersAndSpectrum()
     constexpr int fftLong = 8192, fftShort = 2048;
     constexpr double crossHz = 400.0; // 低于此频率用长窗
     const bool hadSamples = fifo.getNumReady() > 0;
+    if (hadSamples)
+        lastAudioMs_ = juce::Time::getMillisecondCounter();
     // 滑动窗：每帧把 FIFO 里新到的样本全部取走追加到窗尾（攒够 8192 才
     // 跑一次的话，48 kHz 下频谱只有约 5 fps，看着卡）。
     if (processor_.getSampleRate() > 0.0)
@@ -368,11 +368,24 @@ void ViPER4HostAudioProcessorEditor::pullMetersAndSpectrum()
             fifo.finishedRead(size1 + size2);
         }
     }
-    // 空闲省电：没有新样本、包络也已落定（上一帧没有衰减）时，FFT 结果
-    // 必然和上一帧相同，整段跳过。
+    // 收起频谱或滚出视口时仍排空 FIFO，但跳过两次 FFT。
+    const auto visibleArea = viewport_.getViewArea();
+    const bool needSpectrum = (scope_.isVisible() && scope_.getToggleState()
+        && visibleArea.intersects(scope_.getBounds()))
+        || std::any_of(groups_.begin(), groups_.end(), [&visibleArea](const auto& pg) {
+            return pg->curve && pg->group.isVisible() && pg->curve->isVisible()
+                && visibleArea.intersects(pg->curve->getBounds() + pg->group.getPosition());
+        });
+
     bool spectrumChanged = false;
-    if (windowFill_ >= fftLong && processor_.getSampleRate() > 0.0
-        && (hadSamples || spectrumDecaying_))
+    if (!hadSamples && windowFill_ > 0 && juce::Time::getMillisecondCounter() - lastAudioMs_ > 300)
+    {
+        // 部分宿主停止播放后不再送静音块，旧频谱不能一直停在最后一帧。
+        windowFill_ = 0;
+        spectrumDb_.fill(-96.0f);
+        spectrumChanged = true;
+    }
+    if (hadSamples && needSpectrum && windowFill_ >= fftLong && processor_.getSampleRate() > 0.0)
     {
         const double fs = processor_.getSampleRate();
 
@@ -468,13 +481,14 @@ void ViPER4HostAudioProcessorEditor::pullMetersAndSpectrum()
             spectrumChanged |= next != spectrumDb_[(size_t) i];
             spectrumDb_[(size_t) i] = next;
         }
-        // 本帧还在衰减说明下帧（即使没新样本）也可能继续变。
-        spectrumDecaying_ = spectrumChanged;
     }
 
     // 把实时数据推给可见的曲线图；只在数据真的变了时才重绘（空闲时
     // 两个 FFT + 整条曲线的每帧重绘是大头）。
     const double fs = processor_.getSampleRate();
+    if (scope_.isVisible())
+        scope_.update(spectrumDb_, fs);
+
     for (auto& pg : groups_)
     {
         if (pg->page != currentPage_ || pg->collapsed)
@@ -701,10 +715,32 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
     const juce::String& groupId, std::vector<juce::String> paramIds)
 {
     auto pg = std::make_unique<ParamGroup>();
+    // 在创建滑块数值框之前就让分组继承编辑器主题。
+    content_.addAndMakeVisible(pg->group);
     pg->groupId = groupId;
+    pg->page = pageOf(groupId);
+    auto& fold = pg->fold;
+    fold.glyph = groupId == "groupConv" ? v4h::theme::Icon::disc
+        : static_cast<v4h::theme::Icon>(pg->page);
+    fold.tint = groupId == "groupDdc" ? v4h::theme::mint : v4h::theme::tints[pg->page];
+    fold.foldable = groupId != "groupSpk";
+    fold.setClickingTogglesState(fold.foldable);
+    fold.setInterceptsMouseClicks(fold.foldable, false);
+    fold.setWantsKeyboardFocus(fold.foldable);
+    if (fold.foldable)
+    {
+        pg->collapsed = groupId != "groupConv" && groupId != "groupDdc"
+            && groupId != "groupEq" && groupId != "groupMaster";
+        fold.setToggleState(!pg->collapsed, juce::dontSendNotification);
+        fold.onClick = [this, &group = *pg] {
+            group.collapsed = !group.fold.getToggleState();
+            resized();
+        };
+    }
+    pg->group.addAndMakeVisible(fold);
 
     const auto lang = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
-    // 分组的启用开关（如果有）兼任折叠控件，放进标题栏。参数表里排在
+    // 分组的启用开关（如果有）放进标题栏。参数表里排在
     // 后面的其他 "*Enable"（如合并进 groupMbc 的频段行 mbc1Enable）
     // 不算数，保持普通开关行。
     juce::String enableId;
@@ -716,7 +752,16 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
         pg->enableParamId = enableId;
         pg->enableAttachment = std::make_unique<juce::ParameterAttachment>(
             *processor_.getParametersState().getParameter(pg->enableParamId),
-            [this](float) { refreshCollapse(); },
+            [this, &group = *pg](float value) {
+                // 启用时自动展示参数。关闭时保留视图，方便试听前后对比。
+                if (value > 0.5f && group.collapsed)
+                {
+                    group.collapsed = false;
+                    group.fold.setToggleState(true, juce::dontSendNotification);
+                    resized();
+                }
+                refreshTabDots();
+            },
             nullptr);
     }
     for (const auto& id : paramIds)
@@ -724,7 +769,7 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
         auto row = std::make_unique<ParamRow>();
         // 只有分组的启用开关进标题栏，其余参数行进网格。
         const bool isTitleToggle = id == enableId;
-        bindRow(*row, id, lang, isTitleToggle ? (juce::Component&) pg->group : content_, isTitleToggle);
+        bindRow(*row, id, lang, pg->group, isTitleToggle);
         pg->rows.push_back(std::move(row));
     }
 
@@ -732,23 +777,13 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
     {
         pg->hasFileRow = true;
         pg->fileKind = groupId == "groupConv" ? "convolverPath" : "ddcPath";
-        pg->fileButton.onClick = [this, &group = *pg] { pickFile(group); };
-        pg->group.addAndMakeVisible(pg->fileLabel);
-        pg->group.addAndMakeVisible(pg->fileButton);
-        pg->group.addAndMakeVisible(pg->fileStatus);
+        pg->filePad.convolver = groupId == "groupConv";
+        pg->filePad.onClick = [this, &group = *pg] { pickFile(group); };
+        pg->filePad.onDrop = [this, &group = *pg](const juce::File& file) { loadFile(group, file); };
+        pg->group.addAndMakeVisible(pg->filePad);
     }
 
-    pg->page = pageOf(groupId);
-    // 折叠状态来自启用开关（refreshCollapse）；没有开关的分组
-    // （groupMaster）默认展开。
-
-    content_.addAndMakeVisible(pg->group);
-    pg->group.toBack();
     groups_.push_back(std::move(pg));
-    // 先入列再读初值：refreshCollapse 遍历 groups_，入列前调用会漏掉
-    // 本分组自己，导致最后一个带开关的分组启动时折叠状态错误。
-    if (groups_.back()->enableAttachment != nullptr)
-        groups_.back()->enableAttachment->sendInitialUpdate();
     return groups_.back().get();
 }
 
@@ -784,8 +819,11 @@ void ViPER4HostAudioProcessorEditor::bindRow(ParamRow& row, const juce::String& 
         // 组件树让 getLookAndFeel() 找到主题,否则拿到的是默认 LnF 的普通
         // Label,主题字号和圆角字段全都应用不上。
         parent.addAndMakeVisible(row.slider);
-        row.slider.setSliderStyle(juce::Slider::LinearHorizontal);
-        row.slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 84, 22);
+        const bool rotary = id.startsWith("limiter");
+        row.slider.setSliderStyle(rotary ? juce::Slider::RotaryHorizontalVerticalDrag
+                                         : juce::Slider::LinearHorizontal);
+        row.slider.setTextBoxStyle(rotary ? juce::Slider::TextBoxBelow : juce::Slider::TextBoxRight,
+            false, 90, 28);
         row.label.setJustificationType(juce::Justification::centredLeft);
         row.sliderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, id, row.slider);
     }
@@ -800,59 +838,27 @@ void ViPER4HostAudioProcessorEditor::bindRow(ParamRow& row, const juce::String& 
 
 void ViPER4HostAudioProcessorEditor::selectDeBand(int band)
 {
-    selectedDeBand_ = juce::jlimit(0, (int) deBandRows_.size() - 1, band);
+    selectedDeBand_ = juce::jlimit(0, 9, band);
     static const char* suffixes[] = { "Freq", "Q", "Gain", "Threshold", "Attack", "Release", "Type" };
     const auto lang = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
     const auto pfx = "de" + juce::String(selectedDeBand_ + 1);
     for (size_t i = 0; i < deBandRows_.size() && i < sizeof(suffixes) / sizeof(suffixes[0]); ++i)
-        bindRow(*deBandRows_[i], pfx + suffixes[i], lang, content_);
+        bindRow(*deBandRows_[i], pfx + suffixes[i], lang, *deBandRows_[i]->label.getParentComponent());
 }
 
 void ViPER4HostAudioProcessorEditor::selectMbcBand(int band)
 {
-    selectedMbcBand_ = juce::jlimit(0, (int) mbcBandRows_.size() - 1, band);
+    selectedMbcBand_ = juce::jlimit(0, 4, band);
     static const char* suffixes[] = { "Enable", "Threshold", "Ratio", "Knee", "KneeAuto",
         "Gain", "GainAuto", "Attack", "AttackAuto", "Release", "ReleaseAuto", "KneeMulti",
         "MaxAttack", "MaxRelease", "Crest", "Adapt", "NoClip" };
     const auto lang = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
     const auto pfx = "mbc" + juce::String(selectedMbcBand_ + 1);
     for (size_t i = 0; i < mbcBandRows_.size() && i < sizeof(suffixes) / sizeof(suffixes[0]); ++i)
-        bindRow(*mbcBandRows_[i], pfx + suffixes[i], lang, content_, false);
+        bindRow(*mbcBandRows_[i], pfx + suffixes[i], lang, *mbcBandRows_[i]->label.getParentComponent(), false);
 }
 
-// 折叠的分组只剩标题栏；标题栏里的启用开关是唯一控件。没有开关的
-// 分组折叠后由 resized() 整个隐藏。
-void ViPER4HostAudioProcessorEditor::refreshCollapse()
-{
-    auto& apvts = processor_.getParametersState();
-    const auto isOn = [&apvts](const juce::String& id) {
-        auto* param = apvts.getParameter(id);
-        return param != nullptr && param->getValue() > 0.5f;
-    };
-    for (auto& pg : groups_)
-    {
-        bool expanded = true;
-        if (pg->enableParamId.isNotEmpty())
-            expanded = isOn(pg->enableParamId);
-        pg->collapsed = !expanded;
-        // 标题栏样式同步到组件属性，Theme.h 据此决定圆角画法。
-        // 折叠态、或正文为零的分组（如扬声器优化，展开也没有内容）
-        // 都按"只剩标题栏"画：四角全圆，不画与正文的分隔线。
-        const bool hasBody = pg->hasFileRow || pg->curve != nullptr || pg->strip != nullptr
-            || pg->siView != nullptr || pg->grMeter != nullptr
-            || std::any_of(pg->rows.begin(), pg->rows.end(),
-                [](const auto& r) { return !r->isEnable; });
-        if (pg->collapsed || !hasBody)
-            pg->group.getProperties().set("v4hTitleOnly", 1);
-        else
-            pg->group.getProperties().remove("v4hTitleOnly");
-    }
-    refreshTabDots();
-    resized();
-}
-
-// 页签上的青点：该页至少一个分组的启用开关是开的（有东西在生效）。
-// 跟着 refreshCollapse 一起刷，覆盖开关切换、预设载入、A/B 切换。
+// 页签上的薄荷绿指示灯反映实际开关状态，与展开状态无关。
 void ViPER4HostAudioProcessorEditor::refreshTabDots()
 {
     auto& apvts = processor_.getParametersState();
@@ -869,7 +875,7 @@ void ViPER4HostAudioProcessorEditor::refreshTabDots()
         pageButtons_[i].setActiveDot(pageActive[i]);
 }
 
-void ViPER4HostAudioProcessorEditor::updateBandVisibility()
+void ViPER4HostAudioProcessorEditor::updateBands()
 {
     auto& apvts = processor_.getParametersState();
     const auto bandCount = [&apvts](const char* id) -> int {
@@ -907,7 +913,6 @@ void ViPER4HostAudioProcessorEditor::updateBandVisibility()
         selectDeBand(deN - 1); // 详情行跟随变小的频段数
     if (selectedMbcBand_ >= mbcN)
         selectMbcBand(mbcN - 1);
-    relabelEqBands(); // 段数变化后 EQ 滑杆标签跟随引擎频点
     resized();
 }
 
@@ -931,30 +936,41 @@ void ViPER4HostAudioProcessorEditor::pickFile(ParamGroup& group)
     const auto language = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
     fileChooser_ = std::make_unique<juce::FileChooser>(
         v4h::localisation::tr(language, "chooseFile"), juce::File::getCurrentWorkingDirectory(),
-        isConv ? "*.wav;*.aiff;*.flac" : "*.ddc;*.txt");
+        isConv ? "*.wav;*.aiff;*.aif;*.flac" : "*.ddc;*.txt");
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, isConv, &group](const juce::FileChooser& fc) {
-            const auto result = fc.getResult();
-            if (!result.existsAsFile())
-                return;
-            const auto error = isConv ? processor_.loadConvolverFile(result.getFullPathName())
-                                      : processor_.loadDdcFile(result.getFullPathName());
-            if (error.isEmpty())
-                refreshFileStatus(group);
-            else
-                group.fileStatus.setText(v4h::localisation::tr(processor_.getUiLanguage(), error),
-                    juce::dontSendNotification);
+        [this, &group](const juce::FileChooser& fc) {
+            if (fc.getResult().existsAsFile())
+                loadFile(group, fc.getResult());
         });
+}
+
+void ViPER4HostAudioProcessorEditor::loadFile(ParamGroup& group, const juce::File& file)
+{
+    const auto path = file.getFullPathName();
+    const auto error = group.filePad.convolver ? processor_.loadConvolverFile(path)
+                                               : processor_.loadDdcFile(path);
+    if (error.isEmpty())
+        refreshFileStatus(group);
+    else
+    {
+        group.filePad.failed = true;
+        group.filePad.status = v4h::localisation::tr(processor_.getUiLanguage(), error);
+        group.filePad.repaint();
+    }
 }
 
 void ViPER4HostAudioProcessorEditor::refreshFileStatus(ParamGroup& group)
 {
     const auto path = processor_.getParametersState().state.getProperty(group.fileKind, {}).toString();
-    group.fileStatus.setText(path.isEmpty()
-            ? v4h::localisation::tr(processor_.getUiLanguage(), "noFile")
-            : juce::File(path).getFileName(),
-        juce::dontSendNotification);
+    auto& pad = group.filePad;
+    pad.failed = false;
+    pad.status = path.isEmpty()
+        ? v4h::localisation::tr(processor_.getUiLanguage(), "fileDrop")
+              + (pad.convolver ? "   WAV / AIFF / FLAC" : "   DDC / TXT")
+        : juce::File(path).getFileName();
+    pad.setDescription(pad.status);
+    pad.repaint();
 }
 
 void ViPER4HostAudioProcessorEditor::refreshFileStatuses()
@@ -969,19 +985,25 @@ void ViPER4HostAudioProcessorEditor::relabelAll(const juce::String& languageCode
     using namespace v4h::localisation;
     const auto lang = normaliseLanguageCode(languageCode);
 
-    titleLabel_.setText(tr(lang, "pluginTitle"), juce::dontSendNotification);
-    languageLabel_.setText(tr(lang, "uiLanguage"), juce::dontSendNotification);
+    languageBox_.setTitle(tr(lang, "uiLanguage"));
+    scope_.setButtonText(tr(lang, "outputSpectrum"));
+    bypass_.setButtonText(tr(lang, "bypass"));
     for (int i = 0; i < numPages; ++i)
         pageButtons_[i].setButtonText(tr(lang, pageKeys[i]));
 
     for (auto& pg : groups_)
     {
         pg->group.setText(tr(lang, pg->groupId));
+        pg->fold.setButtonText(pg->group.getText());
         for (auto& row : pg->rows)
         {
-            if (row->isEnable) // 开关在标题栏里，没有标签
+            const auto name = row->isEnable ? pg->group.getText() : tr(lang, labelKey(row->paramId));
+            row->toggle.setTitle(name);
+            if (row->isEnable)
                 continue;
-            row->label.setText(tr(lang, labelKey(row->paramId)), juce::dontSendNotification);
+            row->label.setText(name, juce::dontSendNotification);
+            row->slider.setTitle(name);
+            row->combo.setTitle(name);
             if (row->comboAttachment != nullptr)
                 if (auto* choiceParam = dynamic_cast<juce::AudioParameterChoice*>(
                         processor_.getParametersState().getParameter(row->paramId)))
@@ -989,21 +1011,20 @@ void ViPER4HostAudioProcessorEditor::relabelAll(const juce::String& languageCode
         }
         if (pg->hasFileRow)
         {
-            pg->fileLabel.setText(tr(lang, pg->groupId == "groupConv" ? "convFile" : "ddcFile"),
-                juce::dontSendNotification);
-            pg->fileButton.setButtonText(tr(lang, "chooseFile"));
+            pg->filePad.label = tr(lang, pg->filePad.convolver ? "convFile" : "ddcFile");
+            pg->filePad.setButtonText(tr(lang, "chooseFile"));
+            pg->filePad.setTitle(pg->filePad.label);
             refreshFileStatus(*pg);
         }
     }
 
     abCopy_.setButtonText(tr(lang, "abCopy"));
-    relabelEqBands(); // EQ 频段标签是频率文本，不走本地化键
     refreshPresetList(); // 重建下拉框，带上已翻译的预设名
 
     // 参数名列宽按"本分组内最长标签"实测：固定宽度是按英文最长标签留的，
     // 中文标签短，会在名字和控件之间留出一大块空白。分组之间垂直堆叠，
     // 各用各的列宽即可，组内对齐由同一列宽保证。+12 = 描边内边距 + 呼吸空间。
-    const juce::Font labelFont(juce::FontOptions(13.0f));
+    const auto labelFont = lookAndFeel_.withDefaultMetrics(juce::FontOptions(15.0f));
     for (auto& pg : groups_)
     {
         int maxW = 0;
@@ -1014,223 +1035,199 @@ void ViPER4HostAudioProcessorEditor::relabelAll(const juce::String& languageCode
         for (auto& row : pg->rows)
             if (!row->isEnable)
                 measure(row->label.getText());
-        if (pg->hasFileRow)
-            measure(pg->fileLabel.getText());
         if (maxW > 0)
             pg->labelWidth = maxW + 12;
     }
     resized(); // 列宽变了，重排
 }
 
-// EQ 频段滑杆的标签按当前段数取引擎真实频点（本地化文件里的固定 ISO 名
-// 只在 31 段模式完全一致）。频率文本语言无关，直接用通用格式化。
-void ViPER4HostAudioProcessorEditor::relabelEqBands()
-{
-    auto* countParam = dynamic_cast<juce::AudioParameterChoice*>(
-        processor_.getParametersState().getParameter("eqBandCount"));
-    if (countParam == nullptr)
-        return;
-    constexpr int counts[] = { 10, 15, 25, 31 };
-    const float* table = v4h::EqCurve::freqTable(counts[countParam->getIndex()]);
-    for (auto& pg : groups_)
-    {
-        if (pg->groupId != "groupEq")
-            continue;
-        for (auto& row : pg->rows)
-        {
-            const int band = eqBandNumberOf(row->paramId);
-            if (band > 0)
-                row->label.setText(v4h::freqText(table[band - 1]),
-                    juce::dontSendNotification);
-        }
-    }
-}
-
 void ViPER4HostAudioProcessorEditor::resized()
 {
+    using namespace v4h::theme;
+    if (getWidth() <= 0 || getHeight() <= 0)
+        return;
+
+    railWidth_ = juce::jlimit(164, 228, getWidth() * 24 / 100);
     auto body = getLocalBounds();
-    auto headerArea = body.removeFromTop(headerHeight).reduced(gap + 4, 0);
-    titleLabel_.setBounds(headerArea.removeFromLeft(120));
-
-    // 预设 + A/B 排在标题和语言选择器之间
-    presetButton_.setBounds(headerArea.removeFromLeft(180).withSizeKeepingCentre(176, 28));
-    auto abArea = headerArea.removeFromLeft(3 * 34 + 2 * 6 + 8);
-    abButtons_[0].setBounds(abArea.removeFromLeft(34).withSizeKeepingCentre(30, 26));
-    abArea.removeFromLeft(6);
-    abButtons_[1].setBounds(abArea.removeFromLeft(34).withSizeKeepingCentre(30, 26));
-    abArea.removeFromLeft(6);
-    abCopy_.setBounds(abArea.withSizeKeepingCentre(42, 26));
-
-    auto langArea = headerArea.removeFromRight(96 + gap + 130);
-    languageLabel_.setBounds(langArea.removeFromLeft(96));
-    languageBox_.setBounds(langArea.withSizeKeepingCentre(126, 28));
-
-    auto tabArea = body.removeFromTop(tabBarHeight).reduced(gap, 0);
-    const int tabWidth = (tabArea.getWidth() - gap * (numPages - 1)) / numPages;
-    for (int i = 0; i < numPages; ++i)
+    auto rail = body.removeFromLeft(railWidth_);
+    auto toolbar = body.removeFromTop(headerHeight).reduced(16, 0);
+    auto language = toolbar.removeFromRight(getWidth() >= 760 ? 134 : 115);
+    languageBox_.setBounds(language.withSizeKeepingCentre(language.getWidth(), 32).translated(0, -1));
+    toolbar.removeFromRight(40);
+    const int copyWidth = getWidth() >= 760 ? 90 : 76;
+    const int presetWidth = juce::jmin(320, toolbar.getWidth() - (2 * 37 + copyWidth + 28));
+    presetButton_.setBounds(toolbar.removeFromLeft(presetWidth).withSizeKeepingCentre(presetWidth, 36));
+    toolbar.removeFromLeft(12);
+    for (auto& button : abButtons_)
     {
-        pageButtons_[i].setBounds(tabArea.removeFromLeft(tabWidth));
-        tabArea.removeFromLeft(gap);
+        button.setBounds(toolbar.removeFromLeft(37).withSizeKeepingCentre(37, 36));
+        toolbar.removeFromLeft(6);
+    }
+    abCopy_.setBounds(toolbar.removeFromLeft(copyWidth).withSizeKeepingCentre(copyWidth, 36));
+
+    // 高度很小时优先保留六个入口和旁路，插画让出空间。
+    rail.removeFromTop(headerHeight);
+    rail.reduce(12, getHeight() < 400 ? 4 : 12);
+    bypass_.setBounds(rail.removeFromBottom(getHeight() < 400 ? 32 : 42));
+    rail.removeFromBottom(getHeight() < 400 ? 3 : 12);
+    const int tabStep = juce::jmin(52, rail.getHeight() / numPages);
+    auto tabs = rail.removeFromBottom(tabStep * numPages);
+    for (auto& button : pageButtons_)
+        button.setBounds(tabs.removeFromTop(tabStep).withTrimmedBottom(tabStep > 40 ? 4 : 0));
+
+    viewport_.setBounds(body);
+    const int contentWidth = viewport_.getMaximumVisibleWidth();
+    const int inset = 16;
+    const int columnWidth = contentWidth - 2 * inset;
+    int y = inset;
+
+    // EQ 卡片自带频谱。极矮的宿主窗口只显示可操作的效果面板。
+    scope_.setVisible(currentPage_ != 1 && getHeight() >= 400);
+    if (scope_.isVisible())
+    {
+        const int preferred = getHeight() - (currentPage_ == 5 ? 494 : 450);
+        const int scopeHeight = scope_.getToggleState() ? juce::jlimit(110, 204, preferred) : 45;
+        scope_.setBounds(inset, y, columnWidth, scopeHeight);
+        y += scopeHeight + gap;
     }
 
-    viewport_.setBounds(body.reduced(gap));
-
-    // 单列布局：每个分组横跨整个内容宽度。内容填满视口宽度（最小 560，
-    // 更窄就横向滚动）。只布局当前页上的分组。
-    const int contentWidth = juce::jmax(560, viewport_.getMaximumVisibleWidth());
-    const int columnWidth = contentWidth - gap * 2;
-
-    const auto applyVis = [](ParamRow& row, bool on) {
-        row.label.setVisible(on);
-        row.slider.setVisible(on);
-        row.combo.setVisible(on);
-        row.toggle.setVisible(on);
-    };
-
-    // 图形 EQ 超出当前段数的频段滑杆不进网格。
-    int eqN = 31;
-    if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(
-            processor_.getParametersState().getParameter("eqBandCount")))
-    {
-        constexpr int eqCounts[] = { 10, 15, 25, 31 };
-        eqN = eqCounts[p->getIndex()];
-    }
-
-    int y = gap;
     for (auto& pg : groups_)
     {
-        const bool show = pg->page == currentPage_;
-        // 折叠后标题栏里没有开关的分组（如 MBC 详情）整个隐藏：
-        // 光秃秃一根标题既不能操作也不该占高度。有开关的分组折叠后
-        // 标题栏本身就是开关，保留。
-        const bool dead = pg->collapsed && pg->enableParamId.isEmpty();
-        pg->group.setVisible(show && !dead);
-        if (!show || dead)
-        {
-            // 参数行是 content_ 的子控件，要显式隐藏。启用开关是分组的
-            // 子控件——分组可见性已经覆盖它，这里再动它的话，回来时
-            // 它会一直是隐藏的。
-            for (auto& row : pg->rows)
-                if (!row->isEnable)
-                    applyVis(*row, false);
+        pg->group.setVisible(pg->page == currentPage_);
+        if (!pg->group.isVisible())
             continue;
-        }
 
-        int rowCount = 0;
-        for (auto& row : pg->rows)
-        {
-            if (row->isEnable) // 开关在标题栏里，不在网格里
-                continue;
-            bool on = !pg->collapsed;
-            if (on && pg->groupId == "groupEq")
+        const bool expanded = !pg->collapsed && pg->fold.foldable;
+        pg->fold.setBounds(0, 0, columnWidth - (pg->enableParamId.isEmpty() ? 0 : 66), titleHeight);
+        int top = titleHeight + (expanded ? gap : 0);
+        const auto graphic = [&](juce::Component* view, int h) {
+            if (view == nullptr)
+                return;
+            view->setVisible(expanded);
+            if (expanded)
             {
-                const int band = eqBandNumberOf(row->paramId);
-                on = band == 0 || band <= eqN;
+                view->setBounds(14, top, columnWidth - 28, h);
+                top += h + 6;
             }
-            applyVis(*row, on);
-            if (on)
-                ++rowCount;
+        };
+        graphic(pg->curve.get(), curveHeight);
+        graphic(pg->strip.get(), stripHeight);
+        graphic(pg->siView.get(), siViewHeight);
+        graphic(pg->grMeter.get(), grMeterHeight);
+        const bool master = pg->groupId == "groupMaster";
+        int dialIndex = 0;
+
+        if (pg->hasFileRow)
+        {
+            pg->filePad.setVisible(expanded);
+            if (expanded)
+            {
+                pg->filePad.setBounds(15, top, columnWidth - 30, filePadHeight);
+                top += filePadHeight + (pg->filePad.convolver ? 6 : 0);
+            }
         }
 
-        const bool collapsed = pg->collapsed;
-        // 图形条（曲线 / 分频条 / 场视图）放在标题和参数行之间，
-        // 与标题栏隔一个 gap，图的上边不压标题。
-        int graphicH = 0;
-        if (pg->curve != nullptr)
-        {
-            graphicH = !collapsed ? curveHeight : 0;
-            pg->curve->setVisible(graphicH != 0);
-            if (graphicH != 0)
-                pg->curve->setBounds(8, titleHeight + gap, columnWidth - 16, curveHeight);
-        }
-        else if (pg->strip != nullptr)
-        {
-            graphicH = !collapsed ? stripHeight : 0;
-            pg->strip->setVisible(graphicH != 0);
-            if (graphicH != 0)
-                pg->strip->setBounds(8, titleHeight + gap, columnWidth - 16, stripHeight);
-        }
-        else if (pg->siView != nullptr)
-        {
-            graphicH = !collapsed ? siViewHeight : 0;
-            pg->siView->setVisible(graphicH != 0);
-            if (graphicH != 0)
-                pg->siView->setBounds(8, titleHeight + gap, columnWidth - 16, siViewHeight);
-        }
-        else if (pg->grMeter != nullptr)
-        {
-            graphicH = !collapsed ? grMeterHeight : 0;
-            pg->grMeter->setVisible(graphicH != 0);
-            if (graphicH != 0)
-                pg->grMeter->setBounds(8, titleHeight + gap, columnWidth - 16, grMeterHeight);
-        }
-        const int fileRowHeight = pg->hasFileRow && !collapsed ? rowHeight : 0;
-        // 底部留一个 gap 收边，与标题栏到正文的间距对称；否则最后一个
-        // 控件贴着卡片下边缘。
-        const int height = titleHeight
-            + (collapsed ? 0 : gap + graphicH + rowCount * rowHeight + fileRowHeight + gap);
-
-        pg->group.setBounds(gap, y, columnWidth, height);
         for (auto& row : pg->rows)
+        {
             if (row->isEnable)
-                row->toggle.setBounds(juce::Rectangle<int>(columnWidth - 46, 6, 38, 18));
-
-        if (!collapsed)
-        {
-            // 正文从标题栏下留一个 gap 开始（组内坐标），图形条 + 参数行 +
-            // 文件行三块依次拼接：参数行区、文件行都从同一个 bodyArea 推导，
-            // 相邻两块的位置不会各算各的。
-            auto bodyArea = juce::Rectangle<int>(gap + 8, titleHeight + gap + graphicH,
-                columnWidth - 16, rowCount * rowHeight + fileRowHeight);
-            // 参数行是 content_ 的子控件，坐标系要平移到分组顶部 y。
-            auto rowsArea = bodyArea.withTrimmedBottom(fileRowHeight).translated(0, y);
-            for (auto& row : pg->rows)
             {
-                if (!row->label.isVisible())
-                    continue;
-                auto rowBounds = rowsArea.removeFromTop(rowHeight).reduced(4, 1);
-                row->label.setBounds(rowBounds.removeFromLeft(pg->labelWidth));
-                if (row->buttonAttachment != nullptr)
-                    row->toggle.setBounds(rowBounds.removeFromRight(46).withSizeKeepingCentre(38, 18));
-                else if (row->comboAttachment != nullptr)
-                    row->combo.setBounds(rowBounds.removeFromLeft(130));
-                else
-                    row->slider.setBounds(rowBounds);
+                row->toggle.setBounds(columnWidth - 66, 0, 56, titleHeight);
+                continue;
             }
-            if (pg->hasFileRow)
+            row->label.setVisible(expanded);
+            row->slider.setVisible(expanded && row->sliderAttachment != nullptr);
+            row->toggle.setVisible(expanded && row->buttonAttachment != nullptr);
+            row->combo.setVisible(expanded && row->comboAttachment != nullptr);
+            if (!expanded)
+                continue;
+            if (master)
             {
-                // 文件行是 pg->group 的子控件：坐标相对分组（rowsArea 再
-                // 平移 y 就是同一个 rect，所以两块天然对齐）。
-                auto fileBounds = bodyArea.removeFromBottom(fileRowHeight).reduced(4, 1);
-                pg->fileLabel.setBounds(fileBounds.removeFromLeft(pg->labelWidth));
-                pg->fileButton.setBounds(fileBounds.removeFromLeft(94).withSizeKeepingCentre(90, 26));
-                pg->fileStatus.setBounds(fileBounds);
+                const int span = (columnWidth - 30) / static_cast<int>(pg->rows.size());
+                auto dial = juce::Rectangle<int>(15 + span * dialIndex++, top, span, dialRowHeight);
+                row->label.setJustificationType(juce::Justification::centred);
+                row->label.setBounds(dial.removeFromTop(22));
+                row->slider.setBounds(dial);
+                continue;
             }
+            auto rowBounds = juce::Rectangle<int>(15, top + 3, columnWidth - 30, rowHeight - 6);
+            row->label.setBounds(rowBounds.removeFromLeft(juce::jmin(pg->labelWidth + 4, columnWidth * 2 / 5)));
+            if (row->buttonAttachment != nullptr)
+                row->toggle.setBounds(rowBounds.removeFromRight(56));
+            else if (row->comboAttachment != nullptr)
+                row->combo.setBounds(rowBounds.removeFromRight(juce::jmin(215, rowBounds.getWidth())));
+            else
+                row->slider.setBounds(rowBounds);
+            top += rowHeight;
         }
 
+        const int height = top + (dialIndex > 0 ? dialRowHeight : 0) + (expanded ? gap : 0) + cardShadow;
+        pg->group.setBounds(inset, y, columnWidth, height);
         y += height + gap;
     }
 
-    content_.setSize(contentWidth, y + gap);
-
-    // 垂直滚动条出现/消失会改变可视宽度，导致本次布局用的宽度已过期；
-    // 重跑一次布局让内容宽度跟上（滚动条状态稳定后第二轮即收敛）。
-    if (juce::jmax(560, viewport_.getMaximumVisibleWidth()) != contentWidth)
+    content_.setSize(contentWidth, y + inset - gap);
+    // 滚动条出现或消失后可用宽度会变化，行高与列宽无关，第二次即稳定。
+    if (viewport_.getMaximumVisibleWidth() != contentWidth)
         resized();
+    repaint();
 }
 
 void ViPER4HostAudioProcessorEditor::paint(juce::Graphics& g)
 {
     using namespace v4h::theme;
-    g.setColour(c(background));
-    g.fillAll();
+    const float rail = (float) railWidth_;
+    const auto canvas = getLocalBounds().toFloat();
+    g.fillAll(c(background));
+    g.setGradientFill(juce::ColourGradient(c(0xffffd6e6), 0, 0, c(0xffede1ff),
+        0, canvas.getBottom(), false));
+    g.fillRect(canvas.withWidth(rail));
+    const auto clip = g.getClipBounds();
+    g.setColour(c(0x27bc77ad));
+    for (int y = clip.getY() / 16 * 16; y < clip.getBottom() + 2; y += 16)
+        for (int x = clip.getX() / 16 * 16 + (y % 32 == 0 ? 0 : 8); x < clip.getRight() + 2; x += 16)
+            g.fillEllipse((float) x - 1.1f, (float) y - 1.1f, 2.2f, 2.2f);
 
-    auto strip = getLocalBounds().removeFromTop(headerHeight).toFloat();
     g.setColour(c(header));
-    g.fillRect(strip);
-    // 顶栏底部：深色发丝线叠一条青色高光。
-    g.setColour(juce::Colours::black.withAlpha(0.4f));
-    g.fillRect(0.0f, strip.getBottom() - 1.0f, static_cast<float>(getWidth()), 1.0f);
-    g.setColour(c(accent).withAlpha(0.55f));
-    g.fillRect(0.0f, strip.getBottom() - 1.0f, static_cast<float>(getWidth()), 1.0f);
+    g.fillRect(canvas.withTrimmedLeft(rail).withHeight(headerHeight));
+    g.setColour(c(outline));
+    g.fillRect(rail - 1, 0.0f, 1.8f, canvas.getHeight());
+    g.fillRect(rail, (float) headerHeight - 1, canvas.getWidth() - rail, 1.6f);
+    if (g.clipRegionIntersects({ 0, 0, getWidth(), headerHeight }))
+        icon(g, Icon::globe, (float) languageBox_.getX() - 27, 21, 20, mint);
+    if (clip.getX() > railWidth_)
+        return;
+
+    // 组合字标使用字体轮廓，缩放时描边和投影保持清晰。
+    juce::GlyphArrangement letters;
+    letters.addLineOfText(juce::Font(juce::FontOptions("Arial Black", 36.0f, juce::Font::plain)),
+        ViPER4HostAudioProcessor::pluginDisplayName, 0, 0);
+    juce::Path word;
+    letters.createPath(word);
+    const auto t = word.getTransformToScaleToFit({ 16.0f, 18.0f, rail - 32, 28.0f }, false)
+        .followedBy(juce::AffineTransform::shear(-0.12f, 0).translated(4.0f, 0.0f));
+    word.applyTransform(t);
+    g.setColour(c(panel));
+    g.strokePath(word, stroke(7));
+    g.setColour(c(textBright));
+    g.strokePath(word, stroke(4), juce::AffineTransform::translation(0, 1.5f));
+    g.strokePath(word, stroke(3.0f));
+    g.setGradientFill(juce::ColourGradient(c(0xffffdbe8), 0, 20, c(pink), 0, 43, false));
+    g.fillPath(word);
+    star(g, rail - 17, 14, 8, cream, true);
+    star(g, 14, 48, 6, accent);
+
+    const float room = (float) pageButtons_[0].getY() - headerHeight;
+    if (mascot_ != nullptr && room > 62.0f)
+    {
+        auto art = juce::Rectangle<float>(4, (float) headerHeight, rail - 8, room);
+        const float size = juce::jmin(art.getWidth() - 8, (room - 15) * 1.1f);
+        art = art.withSizeKeepingCentre(size, size * 0.90f);
+        const float cx = art.getCentreX(), cy = art.getCentreY();
+        g.setColour(c(panel).withAlpha(0.70f));
+        g.fillEllipse(art.withSizeKeepingCentre(size * 0.78f, size * 0.78f));
+        star(g, cx - size * 0.43f, cy - size * 0.26f, 9, cream, true);
+        star(g, cx + size * 0.43f, cy - size * 0.27f, 7, accent);
+        star(g, cx + size * 0.42f, cy + size * 0.27f, 8, mint, true);
+        mascot_->drawWithin(g, art, juce::RectanglePlacement::centred, 1.0f);
+    }
 }

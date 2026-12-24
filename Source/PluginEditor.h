@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorWidgets.h"
 #include "EqCurve.h"
 #include "GrMeter.h"
 #include "PluginProcessor.h"
@@ -75,14 +76,11 @@ private:
     {
         juce::String groupId;
         juce::GroupComponent group;
-        // 参数名列宽：relabelAll 按本分组内最长标签实测（13px 字号），
-        // 固定宽度会在短标签语言（中文）下留出大片空白。
+        v4h::FoldButton fold;
         int labelWidth = 140;
         std::vector<std::unique_ptr<ParamRow>> rows;
         // 文件加载行（卷积器 / DDC 分组才有）。
-        juce::Label fileLabel;
-        juce::TextButton fileButton;
-        juce::Label fileStatus;
+        v4h::FilePad filePad;
         juce::String fileKind; // 存路径的 APVTS 状态属性
         bool hasFileRow = false;
         // 曲线编辑器（图形 EQ / 动态 EQ 分组）：作为分组子控件，
@@ -93,24 +91,16 @@ private:
         std::unique_ptr<v4h::SiView> siView;
         // 横向 GR 量表（FET 压缩器 / 输出限幅器分组）。
         std::unique_ptr<v4h::GrMeter> grMeter;
-        // 分组第一个 "*Enable" 参数（如有）：开关兼任折叠控件
-        // （关 = 只剩标题栏），它变化时 refreshCollapse() 都会运行。
         juce::String enableParamId;
         std::unique_ptr<juce::ParameterAttachment> enableAttachment;
-        // 该分组所在的分类页签，以及折叠状态。折叠的分组只显示标题栏；
-        // 启用开关就放在那条标题栏里。
         int page = 0;
         bool collapsed = false;
     };
 
-    // 根据各分组的启用开关重新推导折叠状态（频段子分组还跟随父功能
-    // 开关），然后重新布局。
-    void refreshCollapse();
-    // 页签青点：每页只要有分组的启用开关是开的就点亮。
     void refreshTabDots();
     // 创建分组及其参数行；返回指针以便调用者往上面挂额外的东西
     // （曲线编辑器、文件行）。参数表里第一个 "*Enable" 是分组开关，
-    // 进标题栏兼任折叠控件；后续的 "*Enable" 保持普通行。
+    // 进标题栏；后续的 "*Enable" 保持普通行。
     ParamGroup* addGroup(const juce::String& groupId, std::vector<juce::String> paramIds);
     // 把一行的控件和附着（重新）绑定到一个参数。addGroup 和
     // selectDeBand/selectMbcBand 都用它——后者把详情行重新指向
@@ -120,16 +110,14 @@ private:
     // 把动态 EQ / MBC 的详情行指向频段下标 `band`（从 0 起）。
     void selectDeBand(int band);
     void selectMbcBand(int band);
-    // 隐藏超出当前频段数（eqBandCount、deBandCount、mbcBandCount）的
-    // 行/分组，然后重新布局。
-    void updateBandVisibility();
+    // 同步 EQ 节点、多段压缩器分频点和选中的频段。
+    void updateBands();
     void fillCombo(juce::ComboBox& combo, const juce::String& paramId,
         const juce::StringArray& choices, const juce::String& languageCode);
     void relabelAll(const juce::String& languageCode);
-    // EQ 频段滑杆标签按当前段数取引擎真实频点。
-    void relabelEqBands();
     void selectLanguage();
     void pickFile(ParamGroup& group);
+    void loadFile(ParamGroup& group, const juce::File& file);
     void refreshFileStatus(ParamGroup& group);
     // A/B 切换、预设载入换树后刷新全部文件名标签（可能指向另一槽位的文件）。
     void refreshFileStatuses();
@@ -154,10 +142,14 @@ private:
     // DynEQ / MBC 详情行，按绑定顺序排列——每个后缀一行。
     std::vector<ParamRow*> deBandRows_, mbcBandRows_;
     int selectedDeBand_ = 0, selectedMbcBand_ = 0;
-    // 跟随 eqBandCount / deBandCount / mbcBandCount 显示或隐藏频段行。
+    // 监听 eqBandCount / deBandCount / mbcBandCount。
     std::vector<std::unique_ptr<juce::ParameterAttachment>> bandCountAttachments_;
-    juce::Label titleLabel_;
-    juce::Label languageLabel_;
+    std::unique_ptr<juce::Drawable> mascot_;
+    v4h::OutputScope scope_;
+    v4h::BypassButton bypass_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment_;
+    std::array<int, numPages> scrollY_{};
+    int railWidth_ = 0;
     int currentPage_ = 0;
     v4h::TabButton pageButtons_[numPages];
     // ponytail: EQ APO 会在非消息线程删除编辑器；那一瞬间如果 ComboBox
@@ -190,18 +182,18 @@ private:
     std::array<float, 2048> hann_{};
     std::array<float, 8192> hannLong_{};
     // 频谱滑动窗：编辑器每帧把 FIFO 新到的样本追加到窗尾，窗口始终是
-    // 最新 8192 个样本，这样长窗 FFT 每帧都能跑（频谱才有 30 fps）。
+    // 最新 8192 个样本，无需等下一整窗数据才能刷新频谱。
     std::array<float, 8192> window_{};
     int windowFill_ = 0;
     std::array<float, v4h::EqCurve::kSpectrumPoints> spectrumDb_{};
     // 曲线图绘制时读取的电平快照。
     float mbcGrDb_[5]{};
     float deGainDb_[10]{};
-    // 空闲检测：上一帧的电平 / 频谱是否还在动（见 pullMetersAndSpectrum）。
+    // 空闲检测：上次收到输出数据的时间与上一帧的电平。
     float fetGrPrev_ = 0.0f, limGrPrev_ = 0.0f;
-    bool spectrumDecaying_ = false;
+    juce::uint32 lastAudioMs_ = 0;
     int resizeIdleTicks_ = -1; // -1 = 尺寸已保存；窗口缩放后开始计数
-    std::array<int, 2> savedSize_{660, 600};
+    std::array<int, 2> savedSize_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ViPER4HostAudioProcessorEditor)
 };

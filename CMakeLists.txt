@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(VIPER4HOST_PLUGIN_VERSION "2026.10.29.1")
+set(VIPER4HOST_PLUGIN_VERSION "2026.12.25.1")
 project(ViPER4Host VERSION ${VIPER4HOST_PLUGIN_VERSION} LANGUAGES C CXX RC)
 
 set(JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/JUCE" CACHE PATH "Path to the JUCE repository")
@@ -71,8 +71,17 @@ juce_add_binary_data(ViPER4HostLocalisationData
     ${VIPER4HOST_LOCALISATION_FILES}
 )
 
+juce_add_binary_data(ViPER4HostArtwork
+  NAMESPACE ViperArtwork
+  HEADER_NAME Artwork.h
+  SOURCES Source/Assets/DJ.svg
+)
+
 target_sources(ViPER4Host
   PRIVATE
+    Source/Theme.h
+    Source/EditorWidgets.h
+    Source/GrMeter.h
     Source/Localisation.cpp
     Source/Localisation.h
     Source/EqCurve.h
@@ -110,6 +119,7 @@ target_link_libraries(ViPER4Host
     juce::juce_audio_utils
     juce::juce_dsp # 频谱分析器 FFT
     ViPER4HostLocalisationData
+    ViPER4HostArtwork
     ViPERDSP
   PUBLIC
     juce::juce_recommended_config_flags

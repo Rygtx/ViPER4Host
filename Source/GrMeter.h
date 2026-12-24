@@ -44,13 +44,13 @@ public:
     {
         using namespace theme;
         const auto r = getLocalBounds().toFloat().reduced(1.0f);
-        g.setColour(c(field));
-        g.fillRoundedRectangle(r, 4.0f);
+        g.setColour(c(scope));
+        g.fillRoundedRectangle(r, 8.0f);
 
         const auto track = r.withTrimmedLeft(26.0f).withTrimmedRight(4.0f)
             .withY(r.getCentreY() - 4.0f).withHeight(8.0f);
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
-        g.setColour(c(textDim));
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
+        g.setColour(c(scale));
         g.drawText("GR",
             juce::Rectangle<float>(r.getX() + 4.0f, r.getY(), 20.0f, r.getHeight()),
             juce::Justification::centredLeft);
@@ -59,7 +59,7 @@ public:
         for (float db = rangeDb * 0.25f; db < rangeDb - 0.5f; db += rangeDb * 0.25f)
         {
             const float x = track.getX() + track.getWidth() * db / rangeDb;
-            g.setColour(c(outline));
+            g.setColour(c(grid));
             g.fillRect(juce::Rectangle<float>(x, track.getY(), 1.0f, track.getHeight()));
         }
 
@@ -80,7 +80,7 @@ public:
             g.fillRect(juce::Rectangle<float>(px - 1.0f, track.getY() - 2.0f, 2.0f, track.getHeight() + 4.0f));
         }
 
-        g.setColour(c(fillOver ? danger : textDim));
+        g.setColour(c(fillOver ? danger : scale));
         g.drawText(juce::String(static_cast<int>(rangeDb)),
             juce::Rectangle<float>(track.getRight() - 18.0f, track.getBottom(), 18.0f, 10.0f),
             juce::Justification::centredRight);

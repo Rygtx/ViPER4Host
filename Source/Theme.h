@@ -1,35 +1,81 @@
 #pragma once
 
-// 专业深色主题（参考 FabFilter / TDR 一类商业插件的干净深色界面）：
-// 近黑的蓝灰底 + 单一青色点缀；分组画成"卡片"（标题栏 + 正文 + 发丝线），
-// 页签是无边框文字 + 底部短线，滑块走细轨道 + 白色圆钮，开关是胶囊。
-// 所有样式集中在一个 LookAndFeel 里：颜色在构造函数里一次性设好，再对
-// 默认样式表达不了的少数控件（细滑块、开关、卡片分组、页签按钮）重写绘制。
-
 #include <JuceHeader.h>
 
 namespace v4h
 {
 namespace theme
 {
-constexpr uint32_t background = 0xff0e1013; // 窗口
-constexpr uint32_t header = 0xff14171c; // 顶栏
-constexpr uint32_t panel = 0xff171a20; // 卡片正文
-constexpr uint32_t panelHeader = 0xff1e232b; // 卡片标题栏
-constexpr uint32_t panelLight = 0xff252b35; // 按钮、悬停
-constexpr uint32_t outline = 0xff282e38; // 卡片边框
-constexpr uint32_t hairline = 0xff212630; // 分隔发丝线
-constexpr uint32_t field = 0xff0a0c0f; // 输入框、下拉框、曲线图
-constexpr uint32_t accent = 0xff2fd6bd; // 青色点缀
-constexpr uint32_t accentBright = 0xff8defe0;
-constexpr uint32_t text = 0xffb6bdc8;
-constexpr uint32_t textBright = 0xffedf0f4;
-constexpr uint32_t textDim = 0xff7a8290;
-constexpr uint32_t gr = 0xfff5a86a; // 增益衰减琥珀色（行业惯例）
-constexpr uint32_t danger = 0xffe0564a; // 告警（GR 超量程）
-constexpr int comboTextPad = 10; // 下拉框文字左内边距（px）
+// 编辑区用浅色，仪表沿用独立的深底配色，避免曲线与刻度失去对比。
+constexpr uint32_t background = 0xfffff5f8;
+constexpr uint32_t header = 0xfffffcfd;
+constexpr uint32_t panel = 0xffffffff;
+constexpr uint32_t panelHeader = 0xfffff0f5;
+constexpr uint32_t panelLight = 0xfff4effc;
+constexpr uint32_t outline = 0xff544062;
+constexpr uint32_t hairline = 0xffe2d5e8;
+constexpr uint32_t field = 0xfffbf8ff;
+constexpr uint32_t accent = 0xffdf427c;
+constexpr uint32_t pink = 0xffff8eb7;
+constexpr uint32_t mint = 0xff77e5cf;
+constexpr uint32_t cream = 0xffffdf80;
+constexpr uint32_t lilac = 0xffc8afff;
+constexpr uint32_t text = 0xff554367;
+constexpr uint32_t textBright = 0xff39294f;
+constexpr uint32_t textDim = 0xff796889;
+constexpr uint32_t shadow = 0x324f315f;
+constexpr uint32_t scope = 0xff372d50;
+constexpr uint32_t grid = 0xff594c72;
+constexpr uint32_t scale = 0xffd5c8ee;
+constexpr uint32_t gr = 0xffffc867;
+constexpr uint32_t danger = 0xffff637e;
+constexpr int comboTextPad = 10;
+constexpr int titleHeight = 46;
+constexpr int cardShadow = 3;
 
 inline juce::Colour c(uint32_t v) { return juce::Colour(v); }
+inline juce::PathStrokeType stroke(float weight)
+{
+    return { weight, juce::PathStrokeType::curved, juce::PathStrokeType::rounded };
+}
+
+inline void plate(juce::Graphics& g, juce::Rectangle<float> area, float radius,
+    juce::Colour fill, juce::Colour edge, float thickness = 1.5f, float depth = 0.0f)
+{
+    auto r = area.withTrimmedBottom(depth).reduced(thickness * 0.5f);
+    if (depth > 0.0f)
+    {
+        g.setColour(c(shadow));
+        g.fillRoundedRectangle(r.translated(0.0f, depth), radius);
+    }
+    g.setColour(fill);
+    g.fillRoundedRectangle(r, radius);
+    g.setColour(edge);
+    g.drawRoundedRectangle(r, radius, thickness);
+}
+
+inline void chevron(juce::Graphics& g, float x, float y, bool open)
+{
+    juce::Path p;
+    p.startNewSubPath(x - 4.0f, y - 2.0f);
+    p.lineTo(x, y + 2.0f);
+    p.lineTo(x + 4.0f, y - 2.0f);
+    g.strokePath(p, stroke(2.0f), open ? juce::AffineTransform()
+                                     : juce::AffineTransform::rotation(-juce::MathConstants<float>::halfPi, x, y));
+}
+
+inline void star(juce::Graphics& g, float x, float y, float r, uint32_t tint, bool outlineStar = false)
+{
+    juce::Path p;
+    p.addStar({ x, y }, outlineStar ? 5 : 4, r * (outlineStar ? 0.58f : 0.32f), r, outlineStar ? 0.23f : 0.0f);
+    g.setColour(c(tint));
+    g.fillPath(p);
+    if (outlineStar)
+    {
+        g.setColour(c(outline));
+        g.strokePath(p, stroke(1.5f));
+    }
+}
 } // namespace theme
 
 // 通用格式化：1234 Hz -> "1.23 kHz"，870 -> "870 Hz"（去掉末尾多余的 0）。
@@ -45,49 +91,7 @@ inline juce::String freqText(float f)
     return juce::String(juce::roundToInt(f)) + " Hz";
 }
 
-// 页签按钮：无边框纯文字，激活态 = 亮色文字 + 底部青色短线；
-// 该页有分组启用中时文字右侧加一个青点（由编辑器通过 setActiveDot 维护）。
-class TabButton final : public juce::TextButton
-{
-public:
-    void setActiveDot(bool on)
-    {
-        if (active == on)
-            return;
-        active = on;
-        repaint();
-    }
-
-    void paintButton(juce::Graphics& g, bool over, bool /*down*/) override
-    {
-        using namespace theme;
-        auto b = getLocalBounds().toFloat();
-        auto font = juce::FontOptions(13.0f,
-            getToggleState() ? juce::Font::bold : juce::Font::plain);
-        g.setFont(getLookAndFeel().withDefaultMetrics(font));
-        // 注意：Button 有同名私有成员 text，这里必须用 theme:: 限定。
-        g.setColour(getToggleState() ? c(theme::textBright) : (over ? c(theme::text) : c(theme::textDim)));
-        g.drawText(getButtonText(), b, juce::Justification::centred);
-        if (getToggleState())
-        {
-            g.setColour(c(accent));
-            g.fillRoundedRectangle(b.getCentreX() - 14.0f, b.getBottom() - 4.0f, 28.0f, 2.5f, 1.25f);
-        }
-        if (active)
-        {
-            const float tw = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), getButtonText());
-            g.setColour(c(accentBright));
-            g.fillEllipse(b.getCentreX() + tw * 0.5f + 5.5f, b.getCentreY() - 1.5f, 3.0f, 3.0f);
-        }
-    }
-
-private:
-    bool active = false;
-};
-
-// 滑块数值框：和下拉框同一套圆角小字段（深底 + 发丝描边），悬停描边
-// 提亮、进入编辑描边走点缀色；内嵌编辑 TextEditor 透明化，边框由字段
-// 自己画，编辑态才不会出现尖角叠影。
+// 滑块编辑时保持字段外框，避免内嵌 TextEditor 的矩形边框溢出。
 class ValueField final : public juce::Label
 {
 public:
@@ -103,12 +107,7 @@ public:
     {
         using namespace theme;
         auto b = getLocalBounds().toFloat().reduced(0.5f);
-        g.setColour(c(field));
-        g.fillRoundedRectangle(b, 5.0f);
-        g.setColour(isBeingEdited() ? c(accent).withAlpha(0.6f)
-            : isMouseOver(true)     ? c(outline).brighter(0.25f)
-                                    : c(hairline));
-        g.drawRoundedRectangle(b, 5.0f, 1.0f);
+        plate(g, b, 8.0f, c(field), c(isBeingEdited() || isMouseOver(true) ? accent : hairline));
         juce::Label::paint(g); // 文字仍走 LookAndFeel（背景描边都是透明）
     }
 
@@ -120,48 +119,6 @@ public:
         ed->setColour(juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
         return ed;
     }
-};
-
-// 预设入口按钮：画成下拉框的样子（深色小字段 + 发丝描边 + 右侧箭头），
-// 点击弹出统一预设菜单。ComboBox 的弹层不支持子菜单，所以用按钮 + PopupMenu。
-class PresetButton final : public juce::Button
-{
-public:
-    PresetButton() : juce::Button({}) {}
-
-    // 未载入任何预设时文字用暗色（占位语义）。
-    void setPlaceholder(bool on)
-    {
-        if (placeholder == on)
-            return;
-        placeholder = on;
-        repaint();
-    }
-
-    void paintButton(juce::Graphics& g, bool /*over*/, bool /*down*/) override
-    {
-        using namespace theme;
-        auto b = getLocalBounds().toFloat().reduced(0.5f);
-        g.setColour(c(field));
-        g.fillRoundedRectangle(b, 5.0f);
-        g.setColour(isMouseOver(true) ? c(outline).brighter(0.25f) : c(hairline));
-        g.drawRoundedRectangle(b, 5.0f, 1.0f);
-        g.setFont(getLookAndFeel().withDefaultMetrics(juce::FontOptions(13.0f)));
-        g.setColour(placeholder ? c(textDim) : c(textBright));
-        auto textArea = b.reduced(comboTextPad, 0.0f);
-        // 右侧留出箭头位置，文字左对齐（与原下拉框同位）。
-        textArea.removeFromRight(16.0f);
-        g.drawText(getButtonText(), textArea, juce::Justification::centredLeft);
-        juce::Path arrow;
-        const float cx = b.getRight() - comboTextPad - 5.0f;
-        const float cy = b.getCentreY();
-        arrow.addTriangle(cx - 5.0f, cy - 2.5f, cx + 5.0f, cy - 2.5f, cx, cy + 2.5f);
-        g.setColour(c(textDim));
-        g.fillPath(arrow);
-    }
-
-private:
-    bool placeholder = true;
 };
 
 class ViperLookAndFeel final : public juce::LookAndFeel_V4
@@ -199,7 +156,7 @@ public:
         setColour(juce::PopupMenu::backgroundColourId, c(panel).withAlpha(0.99f));
         setColour(juce::PopupMenu::textColourId, c(text));
         setColour(juce::PopupMenu::headerTextColourId, c(textBright));
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, c(accent).withAlpha(0.28f));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, c(panelHeader));
         setColour(juce::PopupMenu::highlightedTextColourId, c(textBright));
 
         setColour(juce::TextButton::buttonColourId, c(panelLight));
@@ -218,14 +175,14 @@ public:
         setColour(juce::AlertWindow::textColourId, c(text));
 
         setColour(juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
-        setColour(juce::ScrollBar::thumbColourId, c(panelLight));
+        setColour(juce::ScrollBar::thumbColourId, c(lilac));
     }
 
-    // --- 统一字号：标签 / 按钮 / 下拉 / 菜单 13px --------------------------
+    // --- 标签、按钮、下拉框和菜单字体 --------------------------------------
 
-    juce::Font getLabelFont(juce::Label&) override { return withDefaultMetrics(juce::FontOptions(13.0f)); }
-    juce::Font getTextButtonFont(juce::TextButton&, int) override { return withDefaultMetrics(juce::FontOptions(13.0f)); }
-    juce::Font getComboBoxFont(juce::ComboBox&) override { return withDefaultMetrics(juce::FontOptions(13.0f)); }
+    juce::Font getLabelFont(juce::Label&) override { return withDefaultMetrics(juce::FontOptions(15.0f)); }
+    juce::Font getTextButtonFont(juce::TextButton&, int) override { return withDefaultMetrics(juce::FontOptions(15.0f, juce::Font::bold)); }
+    juce::Font getComboBoxFont(juce::ComboBox&) override { return withDefaultMetrics(juce::FontOptions(15.0f)); }
 
     // V4 默认把下拉框文字区从 x=1 开始，文字贴左边缘；统一加左内边距。
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
@@ -246,7 +203,7 @@ public:
             label.getBorderSize().subtractedFrom(label.getBoundsInParent()),
             label.getJustificationType());
     }
-    juce::Font getPopupMenuFont() override { return withDefaultMetrics(juce::FontOptions(13.0f)); }
+    juce::Font getPopupMenuFont() override { return withDefaultMetrics(juce::FontOptions(14.0f)); }
     juce::Font getAlertWindowMessageFont() override { return withDefaultMetrics(juce::FontOptions(13.5f)); }
 
     // --- 弹层重绘：跟上卡片设计语言（V4 继承的默认样式是直角平铺）---------
@@ -290,7 +247,7 @@ public:
         auto r = area.reduced(3);
         if (highlighted)
         {
-            g.setColour(c(accent).withAlpha(0.25f));
+            g.setColour(c(panelHeader));
             g.fillRoundedRectangle(r.toFloat(), 4.0f);
         }
         if (! item.isEnabled)
@@ -332,170 +289,151 @@ public:
             g.drawText(item.shortcutKeyDescription, r, juce::Justification::centredRight, true);
     }
 
-    // 滑块数值编辑框（JUCE 里它是个 Label）：13px，画成圆角小字段。
+    // 滑块数值编辑框（JUCE 里它是个 Label）：14px，画成圆角小字段。
     juce::Label* createSliderTextBox(juce::Slider&) override
     {
         auto* t = new ValueField();
-        t->setFont(withDefaultMetrics(juce::FontOptions(13.0f)));
+        t->setFont(withDefaultMetrics(juce::FontOptions(14.0f)));
         return t;
     }
 
-    // 拇指半径 6，与下面的绘制保持一致（拇指正好走到轨道两端）。
-    int getSliderThumbRadius(juce::Slider&) override { return 6; }
+    int getSliderThumbRadius(juce::Slider&) override { return 14; }
 
-    // 细圆角轨道（4px）+ 青色已填充段 + 白色圆钮。
-    void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float sliderPos,
-        float /*min*/, float /*max*/, juce::Slider::SliderStyle, juce::Slider& slider) override
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h,
+        float position, float start, float end, juce::Slider& slider) override
     {
         using namespace theme;
-        const float cy = static_cast<float>(y) + h * 0.5f;
-        const float trackH = 4.0f;
-        const float radius = trackH * 0.5f;
-        const float margin = static_cast<float>(getSliderThumbRadius(slider));
-        const float left = static_cast<float>(x) + margin;
-        const float right = static_cast<float>(x + w) - margin;
-        auto track = juce::Rectangle<float>(left, cy - radius, juce::jmax(right - left, 0.0f), trackH);
-
-        // JUCE 把 min/max 映射到组件全宽；钳制让拇指在端点时不越出轨道。
-        const float pos = juce::jlimit(left, right, sliderPos);
-
-        g.setColour(c(hairline));
-        g.fillRoundedRectangle(track, radius);
-
-        auto filled = track.withRight(juce::jlimit(track.getX(), track.getRight(), pos));
-        if (filled.getWidth() > 0.5f)
-        {
-            g.setColour(c(accent));
-            g.fillRoundedRectangle(filled, radius);
-        }
-
-        // 白色圆钮带一点点立体：下半圈用暗青勾边。
-        g.setColour(c(textBright));
-        g.fillEllipse(pos - 6.0f, cy - 6.0f, 12.0f, 12.0f);
-        g.setColour(c(accent));
-        g.drawEllipse(pos - 6.0f, cy - 6.0f, 12.0f, 12.0f, 1.5f);
+        const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+        const float radius = juce::jmin(w, h) * 0.5f - 6;
+        if (radius < 5)
+            return;
+        const auto angle = start + position * (end - start);
+        const bool pan = slider.getMinimum() < 0;
+        const float zero = pan ? 0.5f * (start + end) : start;
+        const auto arc = [&](float from, float to, uint32_t colour) {
+            juce::Path path;
+            path.addCentredArc(cx, cy, radius, radius, 0, from, to, true);
+            g.setColour(c(colour));
+            g.strokePath(path, stroke(6));
+        };
+        arc(start, end, hairline);
+        const auto tint = pan ? (angle < zero ? lilac : mint) : pink;
+        if (angle != zero)
+            arc(juce::jmin(angle, zero), juce::jmax(angle, zero), tint);
+        const auto knob = juce::Rectangle<float>(radius * 1.55f, radius * 1.55f).withCentre({ cx, cy });
+        g.setColour(c(shadow));
+        g.fillEllipse(knob.translated(0, 3));
+        g.setColour(c(slider.isMouseOverOrDragging() ? panelHeader : field));
+        g.fillEllipse(knob);
+        g.setColour(c(outline));
+        g.drawEllipse(knob, 2.0f);
+        const juce::Point<float> centre(cx, cy);
+        g.drawLine({ centre.getPointOnCircumference(radius * 0.45f, angle),
+                       centre.getPointOnCircumference(radius * 0.73f, angle) }, 3);
+        star(g, cx, cy, 10, tint, true);
     }
 
-    // 圆角下拉框 + 右缘小箭头；悬停/聚焦时描边走点缀色。
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float sliderPos,
+        float, float, juce::Slider::SliderStyle, juce::Slider& slider) override
+    {
+        using namespace theme;
+        // JUCE 的 sliderBounds 已留出拇指半径，直接使用映射后的起止位置。
+        if (w <= 0)
+            return;
+        const float cy = (float) y + 0.5f * h;
+        const float start = (float) x, end = start + (float) w;
+        const float pos = juce::jlimit(start, end, sliderPos);
+        const bool hot = slider.isMouseOverOrDragging();
+        const auto track = juce::Rectangle<float>(start - 2.5f, cy - 3.5f, end - start + 5.0f, 7.0f);
+        g.setColour(c(hairline));
+        g.fillRoundedRectangle(track, 3.5f);
+        const bool bipolar = slider.getMinimum() < 0 && slider.getMaximum() > 0;
+        const float zero = bipolar ? slider.getPositionOfValue(0.0) : start;
+        if (bipolar)
+        {
+            g.setColour(c(textDim));
+            g.fillRoundedRectangle(zero - 0.75f, cy - 6.0f, 1.5f, 12.0f, 0.75f);
+        }
+        g.setColour(c(pos < zero ? lilac : pink));
+        g.fillRoundedRectangle(juce::jmin(zero, pos) - 2.5f, cy - 3.5f,
+            std::abs(pos - zero) + 5.0f, 7.0f, 3.5f);
+        auto knob = track.withSizeKeepingCentre(17.0f, 17.0f).withCentre({ pos, cy });
+        g.setColour(c(shadow));
+        g.fillEllipse(knob.translated(0, 2));
+        g.setColour(c(hot ? cream : panel));
+        g.fillEllipse(knob);
+        g.setColour(c(outline));
+        g.drawEllipse(knob, 1.7f);
+        star(g, pos, cy, 5.2f, hot ? textBright : accent);
+    }
+
     void drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
         int, int, int, int, juce::ComboBox& box) override
     {
         using namespace theme;
-        auto bounds = box.getLocalBounds().toFloat().reduced(0.5f);
-        // isMouseOver 必须含子控件:文字 Label 盖满整框,不含的话鼠标扫过
-        // 会在 label 与框体间来回亮暗。键盘焦点不算高亮——点击后焦点会一直
-        // 留在框上,算进去描边就常亮不灭。
-        const bool highlight = box.isMouseOver(true) || isButtonDown;
-
-        g.setColour(c(field));
-        g.fillRoundedRectangle(bounds, 5.0f);
-        g.setColour(highlight ? c(accent).withAlpha(0.7f) : c(hairline));
-        g.drawRoundedRectangle(bounds, 5.0f, 1.0f);
-
-        auto arrow = juce::Rectangle<float>(width - 21.0f, height * 0.5f - 3.0f, 8.0f, 6.0f);
-        juce::Path p;
-        p.startNewSubPath(arrow.getX(), arrow.getY());
-        p.lineTo(arrow.getCentreX(), arrow.getBottom());
-        p.lineTo(arrow.getRight(), arrow.getY());
-        g.setColour(isButtonDown ? c(textBright) : c(textDim));
-        g.strokePath(p, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved,
-            juce::PathStrokeType::rounded));
+        const bool hot = box.isMouseOver(true) || isButtonDown || box.hasKeyboardFocus(true);
+        plate(g, box.getLocalBounds().toFloat(), 9.0f, c(hot ? panelHeader : panel),
+            c(hot ? accent : textDim));
+        g.setColour(c(text));
+        chevron(g, width - 15.0f, height * 0.5f, true);
     }
 
-    // 开关式切换按钮：胶囊轨道 + 滑动圆钮，不画文字（文字由标签负责）。
-    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool over, bool) override
+    // 通过位置、底色和睁眼 / 闭眼三种线索区分开关状态。
+    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool over, bool down) override
     {
         using namespace theme;
-        auto bounds = button.getLocalBounds().toFloat().withSizeKeepingCentre(38.0f, 18.0f);
+        const auto track = button.getLocalBounds().toFloat().withSizeKeepingCentre(46.0f, 24.0f);
         const bool on = button.getToggleState();
-
-        // 填充先内缩，让 1px 描边正好贴着填充轮廓。
-        auto pill = bounds.reduced(0.75f);
-        g.setColour(on ? c(accent) : (over ? c(outline).brighter(0.08f) : c(outline)));
-        g.fillRoundedRectangle(pill, pill.getHeight() * 0.5f);
-        g.setColour(c(on ? accent : outline).withAlpha(0.6f));
-        g.drawRoundedRectangle(pill, pill.getHeight() * 0.5f, 1.0f);
-
-        const float knob = 14.0f;
-        const float kx = on ? pill.getRight() - knob - 2.0f : pill.getX() + 2.0f;
-        g.setColour(c(textBright));
-        g.fillEllipse(kx, pill.getCentreY() - knob * 0.5f, knob, knob);
+        plate(g, track, 12.0f, c(on ? mint : hairline),
+            c(over || button.hasKeyboardFocus(false) ? accent : outline), 1.7f);
+        const float x = on ? track.getRight() - 12.0f : track.getX() + 12.0f;
+        const float y = track.getCentreY();
+        g.setColour(c(down ? cream : panel));
+        g.fillEllipse(x - 9.0f, y - 9.0f, 18.0f, 18.0f);
+        g.setColour(c(outline));
+        g.drawEllipse(x - 9.0f, y - 9.0f, 18.0f, 18.0f, 1.4f);
+        for (const auto dx : { -3.2f, 3.2f })
+        {
+            g.setColour(c(textBright));
+            if (on)
+                g.fillEllipse(x + dx - 1.0f, y - 2.3f, 2.0f, 3.5f);
+            else
+                g.fillRoundedRectangle(x + dx - 1.7f, y - 0.8f, 3.4f, 1.5f, 0.7f);
+            g.setColour(c(pink));
+            g.fillEllipse(x + dx * 1.4f - 1.4f, y + 1.6f, 2.8f, 1.7f);
+        }
     }
 
-    // 卡片式分组：标题栏（左缀青色小竖条 + 名称）+ 发丝分隔线 + 正文。
-    // 标题栏高度 30 必须与 PluginEditor.cpp 的 titleHeight 一致。
-    void drawGroupComponentOutline(juce::Graphics& g, int width, int height,
-        const juce::String& text, const juce::Justification&, juce::GroupComponent& group) override
+    void drawGroupComponentOutline(juce::Graphics& g, int, int height,
+        const juce::String&, const juce::Justification&, juce::GroupComponent& group) override
     {
         using namespace theme;
-        constexpr float cs = 8.0f;
-        constexpr float headerH = 30.0f;
-
-        auto card = juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f);
-        g.setColour(c(panel));
-        g.fillRoundedRectangle(card, cs);
-
-        // 四角全圆仅限"只剩标题栏"的分组（折叠态，或正文为零）。
-        // 状态由编辑器通过组件属性传入（refreshCollapse 里维护），不靠卡片高度猜。
-        const bool titleOnly = group.getProperties().getVarPointer("v4hTitleOnly") != nullptr;
-        auto hdr = card.removeFromTop(juce::jmin(headerH, card.getHeight()));
-        g.setColour(c(panelHeader));
-        if (titleOnly)
+        const auto card = group.getLocalBounds().toFloat();
+        plate(g, card, 15.0f, c(panel), c(outline), 1.8f, (float) cardShadow);
+        if (height > titleHeight + cardShadow)
         {
-            g.fillRoundedRectangle(hdr, cs);
-        }
-        else
-        {
-            // 标题栏：圆角矩形向下多画 8px，再用正文色盖掉底部圆角。
-            g.fillRoundedRectangle(hdr.withHeight(hdr.getHeight() + cs), cs);
-            g.setColour(c(panel));
-            g.fillRect(juce::Rectangle<float>(hdr.getX(), hdr.getBottom(), hdr.getWidth(), cs));
             g.setColour(c(hairline));
-            g.fillRect(juce::Rectangle<float>(hdr.getX(), hdr.getBottom() - 0.5f, hdr.getWidth(), 1.0f));
-        }
-
-        // card 已被 removeFromTop 改成正文区域；外框必须按整卡描，
-        // 否则正文顶部会出现与标题栏接不上的两个圆角。
-        g.setColour(c(outline));
-        g.drawRoundedRectangle(juce::Rectangle<float>(0.5f, 0.5f, width - 1.0f, height - 1.0f), cs, 1.0f);
-
-        if (text.isNotEmpty())
-        {
-            g.setColour(c(accent));
-            g.fillRoundedRectangle(12.0f, hdr.getCentreY() - 6.0f, 3.0f, 12.0f, 1.5f);
-            g.setFont(withDefaultMetrics(juce::FontOptions(12.5f, juce::Font::bold)));
-            g.setColour(c(textBright));
-            g.drawText(text, juce::Rectangle<float>(23.0f, hdr.getY(),
-                static_cast<float>(width) - 70.0f, headerH), juce::Justification::centredLeft);
+            g.drawHorizontalLine(titleHeight - 1, 15.0f, card.getRight() - 15.0f);
         }
     }
 
-    // 普通按钮：静默 = 面板色 + 发丝描边；按下压暗；激活态 = 青色胶囊。
     void drawButtonBackground(juce::Graphics& g, juce::Button& button,
         const juce::Colour&, bool over, bool down) override
     {
         using namespace theme;
-        auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
-        if (button.getToggleState())
-        {
-            g.setColour(c(accent));
-            g.fillRoundedRectangle(bounds, 5.0f);
-            return;
-        }
-        g.setColour(down ? c(outline) : (over ? c(panelLight).brighter(0.07f) : c(panelLight)));
-        g.fillRoundedRectangle(bounds, 5.0f);
-        g.setColour(down ? c(outline) : c(hairline));
-        g.drawRoundedRectangle(bounds, 5.0f, 1.0f);
+        const bool active = button.getToggleState();
+        auto b = button.getLocalBounds().toFloat();
+        plate(g, down ? b.withTrimmedTop(2) : b, 9.0f,
+            c(active ? pink : (down ? lilac : over ? panelHeader : panel)),
+            c(button.hasKeyboardFocus(false) ? accent : outline), 1.6f, down ? 0.0f : 2.0f);
     }
 
-    void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool over, bool down) override
+    void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool down) override
     {
         using namespace theme;
-        g.setColour(button.getToggleState() || over || down ? c(textBright) : c(text));
+        g.setColour(c(textBright));
         g.setFont(getTextButtonFont(button, button.getHeight()));
-        // 本地化按钮文字（Копировать、Выбрать файл… 等）可能比按钮宽；
-        // drawText 超宽直接裁掉，缩字号塞进去还能认。
-        g.drawFittedText(button.getButtonText(), button.getLocalBounds(),
+        g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(4, 1).translated(0, down ? 1 : -1),
             juce::Justification::centred, 1);
     }
 };

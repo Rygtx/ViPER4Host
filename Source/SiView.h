@@ -181,11 +181,11 @@ private:
         const auto lang = apvts.state.getProperty("uiLanguage", "en").toString();
         const auto r = fieldRect();
 
-        g.setColour(c(field));
-        g.fillRoundedRectangle(r, 5.0f);
+        g.setColour(c(scope));
+        g.fillRoundedRectangle(r, 10.0f);
 
         // 中线（单声道参考）
-        g.setColour(c(outline).brighter(0.2f));
+        g.setColour(c(grid).brighter(0.2f));
         g.fillRect(juce::Rectangle<float>(r.getCentreX(), r.getY(), 1.0f, r.getHeight()));
 
         // 频段：区域标签 + 从中心展开的宽度条
@@ -199,21 +199,21 @@ private:
                 const auto zoneRect = juce::Rectangle<float>(r.getX(), yTop, r.getWidth(), yBottom - yTop);
                 const float halfW = widthOf(zone) * r.getWidth() * 0.5f;
 
-                g.setColour(c(accent).withAlpha(zone == hoverZone || zone == dragZone ? 0.28f : 0.14f));
+                g.setColour(c(mint).withAlpha(zone == hoverZone || zone == dragZone ? 0.28f : 0.14f));
                 g.fillRoundedRectangle(r.getCentreX() - halfW, zoneRect.getCentreY() - 9.0f,
                     halfW * 2.0f, 18.0f, 4.0f);
-                g.setColour(c(accent).withAlpha(zone == hoverZone || zone == dragZone ? 0.9f : 0.5f));
+                g.setColour(c(mint).withAlpha(zone == hoverZone || zone == dragZone ? 0.9f : 0.5f));
                 g.drawRoundedRectangle(r.getCentreX() - halfW, zoneRect.getCentreY() - 9.0f,
                     halfW * 2.0f, 18.0f, 4.0f, 1.4f);
             }
         }
 
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
+        g.setFont(juce::Font(juce::FontOptions(12.5f)));
         for (int zone = 0; zone < 3; ++zone)
         {
             const float yTop = zone == 2 ? r.getY() : yOf(zone == 1 ? highCross() : lowCross());
             const float yBottom = zone == 0 ? r.getBottom() : yOf(zone == 1 ? lowCross() : highCross());
-            g.setColour(c(textDim));
+            g.setColour(c(scale));
             g.drawText(v4h::localisation::tr(lang, zoneKeys[zone]),
                 juce::Rectangle<float>(r.getX() + 6.0f, yTop, 60.0f, yBottom - yTop),
                 juce::Justification::centredLeft);
@@ -224,15 +224,15 @@ private:
         {
             const float y = yOf(line == 1 ? lowCross() : highCross());
             const bool active = line == dragCross || line == hoverCross;
-            g.setColour(active ? c(accentBright) : c(textBright));
+            g.setColour(active ? c(cream) : c(panel));
             g.fillRect(juce::Rectangle<float>(r.getX() + 3.0f, y - 1.0f, r.getWidth() - 6.0f, 2.0f));
             g.fillEllipse(r.getX() + 3.0f, y - 4.0f, 8.0f, 8.0f);
             g.fillEllipse(r.getRight() - 11.0f, y - 4.0f, 8.0f, 8.0f);
         }
 
         // 读数：悬停频段的宽度，或分频频率
-        g.setFont(juce::Font(juce::FontOptions(11.0f)));
-        g.setColour(c(textBright));
+        g.setFont(juce::Font(juce::FontOptions(12.5f)));
+        g.setColour(c(panel));
         juce::String readout;
         if (dragCross > 0 || hoverCross > 0)
         {

@@ -468,34 +468,34 @@ private:
     {
         using namespace theme;
         const auto bounds = getLocalBounds().toFloat();
-        g.setColour(c(field));
-        g.fillRoundedRectangle(bounds, 5.0f);
+        g.setColour(c(scope));
+        g.fillRoundedRectangle(bounds, 10.0f);
         if (bandCount == 0)
             return;
         const auto p = plot();
         const auto& bs = snapshot();
 
         // 网格：对数频率刻度 + dB 横线
-        g.setFont(juce::Font(juce::FontOptions(10.0f)));
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
         const float fTicks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000 };
         const char* fLabels[] = { "50", "100", "200", "500", "1k", "2k", "5k", "10k" };
         for (int i = 0; i < 8; ++i)
         {
             const float x = xOf(fTicks[i]);
-            g.setColour(c(outline));
+            g.setColour(c(grid));
             g.fillRect(juce::Rectangle<float>(x, p.getY(), 1.0f, p.getHeight()));
-            g.setColour(c(textDim));
+            g.setColour(c(scale));
             g.drawText(fLabels[i], juce::Rectangle<float>(x - 20.0f, p.getBottom() + 1.0f,
                 40.0f, 12.0f), juce::Justification::centred);
         }
         for (int db = -12; db <= 12; db += 6)
         {
             const float y = yOf(db);
-            g.setColour(db == 0 ? c(outline).brighter(0.25f) : c(outline));
+            g.setColour(db == 0 ? c(grid).brighter(0.25f) : c(grid));
             g.fillRect(juce::Rectangle<float>(p.getX(), y, p.getWidth(), 1.0f));
             if (db != 0)
             {
-                g.setColour(c(textDim));
+                g.setColour(c(scale));
                 g.drawText(juce::String(db > 0 ? "+" : "") + juce::String(db),
                     juce::Rectangle<float>(0.0f, y - 6.0f, padL - 4.0f, 12.0f),
                     juce::Justification::centredRight);
@@ -519,10 +519,10 @@ private:
             }
             spec.lineTo(p.getRight(), ySpec(-96.0f));
             // FabFilter 风格：谱顶亮、向下淡出的渐变填充 + 清晰描边。
-            g.setGradientFill(juce::ColourGradient(c(textBright).withAlpha(0.30f),
-                0.0f, p.getY(), c(textBright).withAlpha(0.03f), 0.0f, p.getBottom(), false));
+            g.setGradientFill(juce::ColourGradient(c(pink).withAlpha(0.72f),
+                0.0f, p.getY(), c(lilac).withAlpha(0.10f), 0.0f, p.getBottom(), false));
             g.fillPath(spec);
-            g.setColour(c(textBright).withAlpha(0.45f));
+            g.setColour(c(pink).withAlpha(0.85f));
             g.strokePath(spec, juce::PathStrokeType(1.2f));
         }
 
@@ -532,9 +532,9 @@ private:
         fill.lineTo(p.getRight(), p.getCentreY());
         fill.lineTo(p.getX(), p.getCentreY());
         fill.closeSubPath();
-        g.setColour(c(accent).withAlpha(0.10f));
+        g.setColour(c(mint).withAlpha(0.10f));
         g.fillPath(fill);
-        g.setColour(c(accent));
+        g.setColour(c(mint));
         g.strokePath(path, juce::PathStrokeType(2.0f));
 
         // 频段手柄
@@ -543,9 +543,9 @@ private:
             const float x = xOf(bs[(size_t) b].f), y = yOf(bs[(size_t) b].g);
             const bool active = b == dragBand || b == hover
                 || (mode == Mode::Dynamic && b == selected);
-            g.setColour(active ? c(accentBright) : c(textBright));
+            g.setColour(active ? c(cream) : c(scope));
             g.fillEllipse(x - 5.5f, y - 5.5f, 11.0f, 11.0f);
-            g.setColour(c(accent));
+            g.setColour(c(active ? panel : mint));
             g.drawEllipse(x - 5.5f, y - 5.5f, 11.0f, 11.0f, 1.6f);
         }
 
@@ -558,7 +558,7 @@ private:
                 if (std::abs(live - bs[(size_t) b].g) < 0.3f)
                     continue;
                 const float x = xOf(bs[(size_t) b].f), y = yOf(live);
-                g.setColour(c(accent).withAlpha(0.7f));
+                g.setColour(c(mint).withAlpha(0.7f));
                 g.drawLine(x, yOf(bs[(size_t) b].g), x, y, 1.5f);
                 g.fillEllipse(x - 3.5f, y - 3.5f, 7.0f, 7.0f);
             }
@@ -575,7 +575,7 @@ private:
                 + juce::String(band.g, 1) + " dB";
             if (mode == Mode::Dynamic)
                 readout = juce::String(rb + 1) + ": " + readout;
-            g.setColour(c(textBright));
+            g.setColour(c(panel));
             g.drawText(readout, juce::Rectangle<float>(p.getX(), p.getY() + 2.0f,
                 p.getWidth() - 4.0f, 14.0f), juce::Justification::centredRight);
         }

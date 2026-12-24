@@ -3,6 +3,8 @@
   "displayName": "Русский",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "Спектр выхода",
+    "fileDrop": "Перетащите файл сюда",
     "uiLanguage": "Язык интерфейса",
     "presetLabel": "Пресет",
     "presetLoad": "Загрузить пресет",

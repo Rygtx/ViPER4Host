@@ -8,6 +8,13 @@ VST2 支持使用 FST 兼容头文件。
 
 使用说明书:[MANUAL.md](MANUAL.md)(中文,逐功能讲解原理与用法)。
 
+![ViPER4Host 输入修正页和实时输出频谱](docs/input.png)
+
+左侧可切换六类效果。点击分组标题可展开调参，右侧开关控制是否启用效果。
+卷积器和 DDC 支持拖放文件。左下角的旁路按钮可随时切回原声。
+
+[查看均衡器](docs/eq.png) · [查看主输出](docs/output.png)
+
 ## 已实现的效果
 
 引擎支持的功能全部开放:主输出限幅器、自动音量补偿(AGC)、LUFS 响度
@@ -32,8 +39,8 @@ cmake --build build --parallel
 
 ## 说明
 
-- 界面支持 English / 简体中文 / 繁體中文,可在编辑器里切换,选择随插件
-  实例保存在宿主工程中。术语与 ViPER4Windows 一致。
+- 界面支持简体中文、繁體中文、English、日本語、한국어、Русский、Español 和
+  Deutsch。可在编辑器右上角切换，语言选择随插件实例保存在宿主工程中。
 - ViPERDSP 逆向自 ViPER4Android,仅限个人使用;法律声明见其 README。
 - 引擎为 2 声道交错格式;插件会把所有支持的声道布局(单声道或立体声)
   折叠成立体声处理。
@@ -43,6 +50,9 @@ cmake --build build --parallel
 ## 仓库结构
 
 - `Source/` — 插件源码
+- `Source/Assets/` — 编译时嵌入插件的矢量插画
+- `Source/Localisation/` — 界面语言文件
+- `docs/` — 输入修正、均衡器和主输出页面的截图
 - `extern/ViPERDSP` — DSP 引擎(子模块)
 - `extern/JUCE`、`extern/FST` — 框架与 VST2 头文件(子模块)
 

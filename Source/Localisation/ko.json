@@ -3,6 +3,8 @@
   "displayName": "한국어",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "출력 스펙트럼",
+    "fileDrop": "여기에 파일 놓기",
     "uiLanguage": "UI 언어",
     "presetLabel": "프리셋",
     "presetLoad": "프리셋 불러오기",

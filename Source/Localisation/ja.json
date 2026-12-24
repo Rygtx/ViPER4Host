@@ -3,6 +3,8 @@
   "displayName": "日本語",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "出力スペクトラム",
+    "fileDrop": "ここにファイルをドロップ",
     "uiLanguage": "言語",
     "presetLabel": "プリセット",
     "presetLoad": "プリセットを読み込む",

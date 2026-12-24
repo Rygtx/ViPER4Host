@@ -3,6 +3,8 @@
   "displayName": "繁體中文",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "輸出頻譜",
+    "fileDrop": "拖放檔案至此",
     "uiLanguage": "介面語言",
     "presetLabel": "預設",
     "presetLoad": "載入此預設",

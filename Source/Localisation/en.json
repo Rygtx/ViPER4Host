@@ -3,6 +3,8 @@
   "displayName": "English",
   "strings": {
     "pluginTitle": "ViPER4Host",
+    "outputSpectrum": "Output spectrum",
+    "fileDrop": "Drop a file here",
     "uiLanguage": "UI Language",
     "presetLabel": "Preset",
     "presetLoad": "Load Preset",

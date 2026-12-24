@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="324" viewBox="0 0 360 324">
+  <!-- Headband, twin tails and the hair behind the face. -->
+  <g stroke="#472d55" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#f379a0" d="M91 124 Q62 84 34 112 Q14 123 23 156 L11 150 Q7 185 36 195 Q17 224 54 237 L49 248 Q83 250 97 224 Q160 256 240 226 Q263 253 312 237 L299 226 Q343 224 332 185 L348 190 Q346 152 326 141 Q332 112 300 107 Q281 103 264 133 Z"/>
+    <path fill="#ffb0c4" stroke="none" d="M63 113 Q21 105 28 154 Q34 126 59 140 Q23 144 18 166 Q42 153 63 166 Q23 199 47 222 Q42 205 67 196 L71 218 Q98 195 93 162 Z M283 124 Q324 98 318 147 Q335 151 343 181 Q318 153 302 171 Q334 179 321 210 Q309 191 293 193 L299 213 Q275 209 265 176 Z"/>
+    <path fill="#bd5687" stroke="none" d="M95 172 Q87 203 58 224 L81 217 L78 235 L102 210 Q128 240 177 232 Q229 233 249 207 L297 232 Q265 204 264 166 Z"/>
+    <path fill="#7ee8d6" d="M58 122 L76 100 L111 135 L77 166 Z M268 128 L294 106 L309 137 L279 169 Z"/>
+    <path fill="#564272" d="M65 149 Q58 21 183 22 Q300 23 294 150 L276 148 Q273 59 179 59 Q88 59 84 147 Z"/>
+    <path fill="none" stroke="#83eadb" stroke-width="9" d="M77 107 C103 5 266 2 286 119"/>
+    <path fill="#8af1de" d="M71 104 Q51 74 63 17 Q67 7 78 12 Q110 24 135 50 Z M228 45 Q258 20 291 14 Q301 14 302 25 Q308 69 289 104 Z"/>
+    <path fill="#fff6ef" stroke-width="3.5" d="M75 88 Q65 53 74 25 Q102 35 119 53 Z M243 47 Q264 33 291 27 Q293 59 282 85 Z"/>
+    <path fill="#f88eb3" stroke="none" d="M79 76 L80 40 L112 57 Z M251 49 L283 40 L276 77 Z"/>
+    <path fill="#ffb3c8" d="M77 154 C56 87 110 42 164 41 Q146 32 151 21 Q156 8 181 10 Q168 14 182 33 Q218 9 229 29 Q216 24 205 43 C274 53 298 99 275 170 L256 205 L216 215 L130 212 L91 197 Z"/>
+    <path fill="#eb769e" stroke="none" d="M88 118 Q85 65 177 45 Q120 56 126 87 L214 58 Q269 68 274 116 L255 179 L106 187 Z"/>
+    <path fill="#ffe2e2" stroke="none" d="M105 78 Q124 48 170 47 L164 57 Q144 55 105 78 Z M195 51 Q239 50 256 82 Q229 65 203 65 Z"/>
+    <!-- Hoodie and neck. -->
+    <path fill="#b5a0ee" d="M82 269 Q79 242 112 221 Q86 201 109 194 L257 189 Q279 196 259 217 Q285 228 289 265 Z"/>
+    <path fill="#fffafd" d="M105 273 L115 234 Q100 228 102 217 Q104 204 131 202 L226 198 Q266 196 270 208 Q275 221 250 227 L259 267 Z"/>
+    <path fill="#cdb8fc" stroke-width="3" d="M118 213 Q142 231 176 241 Q205 221 249 211 L242 233 L207 256 L156 252 Z"/>
+    <path fill="#77e3d5" stroke-width="4" d="M157 207 L202 205 L203 224 L178 241 L156 223 Z"/>
+    <path fill="none" stroke-width="3" d="M151 233 L153 259 M208 229 L204 257"/>
+    <circle cx="151" cy="235" r="4" fill="#ffd66b" stroke-width="3"/>
+    <circle cx="208" cy="233" r="4" fill="#ffd66b" stroke-width="3"/>
+    <!-- Face with coloured iris, blush and wink. -->
+    <path fill="#fff3e8" d="M98 128 Q97 66 182 70 Q264 70 263 145 Q270 193 223 209 C172 229 93 210 98 161 Z"/>
+    <path fill="#ffd1cc" stroke="none" d="M108 147 L111 92 L259 100 L256 160 L230 134 L232 149 L197 132 L202 141 L158 127 L157 139 L122 121 Z"/>
+    <ellipse fill="#ffb7bd" stroke="none" cx="132" cy="180" rx="18" ry="9"/>
+    <ellipse fill="#ffb7bd" stroke="none" cx="231" cy="177" rx="17" ry="9"/>
+    <path stroke="#ef7895" stroke-width="2.6" d="M123 179 l-2 5 M131 178 l-2 5 M139 177 l-2 5 M224 175 l-2 5 M232 174 l-2 5 M240 173 l-2 5"/>
+    <ellipse cx="147" cy="151" rx="21" ry="25" fill="#4a305e" stroke-width="4"/>
+    <path fill="#ad7bef" stroke="none" d="M129 153 Q140 165 165 150 Q166 171 148 174 Q131 173 129 153"/>
+    <path fill="#ffadcf" stroke="none" d="M136 166 Q145 158 159 164 Q150 178 136 166"/>
+    <path fill="#472d55" stroke-width="3" d="M121 133 Q132 137 139 128 L169 138 Q157 113 130 128 L118 123 L125 133 Z"/>
+    <g fill="#fffaff" stroke="none">
+      <circle cx="140" cy="140" r="8"/>
+      <circle cx="155" cy="151" r="3.5"/>
+      <path d="M149 158 l2 5 5 2 -5 1 -2 5 -2 -5 -5 -1 5 -2 Z"/>
+    </g>
+    <path fill="none" stroke-width="8" d="M206 155 Q218 136 236 144"/>
+    <path fill="none" stroke-width="4" d="M207 154 Q220 151 231 155 M230 143 L241 137"/>
+    <path fill="#ff7799" stroke-width="4" d="M166 178 Q177 183 192 174 C198 199 170 205 166 178 Z"/>
+    <path fill="#ffb7bb" stroke="none" d="M172 187 Q180 182 189 185 Q181 198 172 187"/>
+    <!-- Curved fringe. -->
+    <path fill="#ffb4c9" d="M89 128 Q126 48 184 74 Q256 48 274 126 Q268 165 254 191 Q237 176 242 137 Q206 130 190 102 Q190 115 201 128 Q175 131 154 105 Q154 115 160 122 Q137 120 122 109 Q129 149 109 186 Q87 175 89 128"/>
+    <path fill="#ffb4c9" stroke="none" d="M87 116 Q102 58 177 56 Q254 50 278 122 L227 103 L182 93 L139 94 Z"/>
+    <path fill="#f788aa" stroke="none" d="M100 113 L114 94 Q103 132 117 150 L108 177 Q93 152 100 113 M137 93 L153 117 L136 110 M172 89 Q173 108 193 124 Q169 120 163 100 M208 95 Q228 124 251 123 L247 155 L261 143 L254 182 Q241 163 246 134 Q221 127 208 95"/>
+    <path fill="none" stroke="#d36091" stroke-width="3" d="M144 82 Q142 98 155 110 M185 76 Q181 96 191 107 M243 112 L248 127"/>
+    <path stroke="none" fill="#ffe8e8" d="M116 88 Q146 66 161 67 L155 79 L148 76 L146 84 L138 80 L121 93 Z M168 68 L180 65 L176 76 L168 78 Z M202 72 Q226 69 242 85 L222 82 L223 86 L213 81 L211 85 Z"/>
+    <path fill="#ffdf70" stroke-width="4" d="M218 85 L227 95 L241 93 L235 106 L241 118 L227 116 L218 126 L216 112 L203 106 L215 99 Z"/>
+    <path stroke="#fff7d8" stroke-width="4" d="M221 97 L224 101"/>
+    <!-- Headphones and hands. -->
+    <path fill="#675081" d="M82 113 Q97 108 99 128 L105 172 Q103 194 83 187 Q61 179 62 144 Q62 125 82 113 Z M260 119 Q265 104 284 115 Q310 131 291 176 Q282 193 261 182 L255 172 Z"/>
+    <rect x="59" y="118" width="32" height="59" rx="15" fill="#80eada"/>
+    <rect x="269" y="115" width="34" height="63" rx="16" fill="#80eada"/>
+    <path fill="none" stroke="#fffaf8" stroke-width="5" d="M70 130 L70 144 M282 125 L282 133"/>
+    <path fill="#ffdf79" stroke-width="3.5" d="M279 153 Q271 141 284 143 Q293 134 295 146 Q294 152 285 157 Z"/>
+    <path fill="#fff4eb" d="M62 205 Q37 188 44 154 Q47 145 55 151 Q59 133 68 142 Q70 149 68 159 Q81 148 84 161 Q80 184 90 196 Z"/>
+    <path fill="#fffdfa" d="M60 188 Q66 197 85 188 Q95 179 107 208 Q128 221 134 264 L70 270 Q43 248 55 222 Q42 197 60 188 Z"/>
+    <path fill="#d6c2ff" stroke="none" d="M58 222 Q92 226 104 207 Q98 228 84 231 Q102 244 119 235 L131 268 L70 263 Q52 248 58 222"/>
+    <path fill="none" stroke-width="3.5" d="M55 222 Q82 228 107 208 M62 201 L66 212 M74 201 L79 212 M88 197 L93 207"/>
+    <path fill="#fffafa" d="M246 253 Q252 198 280 207 Q312 210 310 259 L275 273 Z"/>
+    <path fill="#d4c1ff" stroke="none" d="M268 219 Q294 218 304 257 L273 254 Z"/>
+    <!-- Deck, record and controls. -->
+    <path fill="#9c83d8" d="M34 282 L326 282 L326 300 Q326 312 314 312 L45 312 Q34 312 34 301 Z"/>
+    <path fill="#dccdff" d="M40 292 Q29 290 36 279 L58 247 Q62 242 75 242 L285 242 Q298 242 303 248 L324 279 Q332 292 319 292 Z"/>
+    <path fill="none" stroke="#fffafa" stroke-width="4" d="M46 283 L69 249 L107 249 M270 249 L289 249 L306 277"/>
+    <ellipse fill="#594570" cx="201" cy="266" rx="68" ry="18"/>
+    <ellipse fill="none" stroke="#957fb9" stroke-width="3.2" cx="201" cy="266" rx="52" ry="12"/>
+    <ellipse fill="#ff91b3" cx="201" cy="266" rx="25" ry="8" stroke-width="3.4"/>
+    <ellipse fill="#ffebba" stroke="none" cx="201" cy="266" rx="7" ry="3"/>
+    <path fill="#fff0e9" d="M257 232 Q218 225 209 246 Q212 253 222 249 Q217 262 234 260 Q243 269 259 254 L271 250 Z"/>
+    <path fill="none" stroke-width="3.7" d="M222 249 L229 244 M234 259 L241 250"/>
+    <path fill="#a1f6e5" stroke-width="4.5" d="M243 229 Q243 217 266 216 Q283 229 280 252 L258 261 Q263 239 243 229 Z"/>
+    <path fill="none" stroke-width="4" d="M85 255 L72 279 M108 256 L99 279 M48 302 L88 302 M265 302 L301 302"/>
+    <rect x="70" y="258" width="20" height="9" rx="3" fill="#ff91b6" stroke-width="3.5"/>
+    <rect x="92" y="270" width="20" height="9" rx="3" fill="#73e9d6" stroke-width="3.5"/>
+    <ellipse cx="291" cy="273" rx="11" ry="7" fill="#ffde71" stroke-width="4"/>
+    <path stroke="#ffcef0" stroke-width="4" d="M159 302 L176 302"/>
+    <path stroke="#7cf5da" stroke-width="4" d="M185 302 L202 302"/>
+  </g>
+</svg>
