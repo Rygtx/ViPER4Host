@@ -21,27 +21,22 @@ const char* pageKeys[] = { "tabIn", "tabEq", "tabStage", "tabDynamics",
     "tabTone", "tabOutput" };
 static_assert(sizeof(pageKeys) / sizeof(pageKeys[0]) == ViPER4HostAudioProcessorEditor::numPages);
 
-// 每个分组属于哪个分类页签。页签大体按引擎信号链排列（ViPER::Process 的处理
-// 顺序）：卷积器 -> VHE -> DDC -> 频谱延展 -> EQ -> 动态 EQ -> 声场环绕 ->
-// 立体声声像器 -> 差分环绕 -> 播放增益 -> MBC -> FET -> 动态系统 -> 电子管
-// -> 低音们 -> clarity -> cure -> analogX -> 混响 -> 扬声器修正 -> LUFS ->
-// 限幅器。例外：VHE 只有两个控件，按功能归入"声场/环绕"页而非信号链位置。
-// 页签内的分组也按这条链的顺序排列（下面的分组创建必须与之对应）。
-int pageOf(const juce::String& gid)
+// 以编辑用途组织界面，各页卡片按下面的创建顺序排列。
+enum Page { inputPage, eqPage, stagePage, dynamicsPage, tonePage, outputPage };
+
+std::vector<juce::String> compressorParams(bool multiband)
 {
-    if (gid == "groupConv" || gid == "groupDdc")
-        return 0; // 输入侧修正：卷积核、DDC 曲线
-    if (gid == "groupSpecExt" || gid == "groupEq" || gid == "groupDe")
-        return 1; // 频率响应：激励器、EQ、动态 EQ
-    if (gid == "groupVHE" || gid == "groupField" || gid == "groupSi" || gid == "groupDiff")
-        return 2; // 声场 / 环绕
-    if (gid == "groupAGC" || gid.startsWith("groupMbc") || gid == "groupFet" || gid == "groupDs")
-        return 3; // 动态类，含动态系统
-    if (gid == "groupTube" || gid == "groupPsyBass" || gid == "groupBass"
-        || gid == "groupBassMono" || gid == "groupClarity" || gid == "groupCure"
-        || gid == "groupAx" || gid == "groupReverb")
-        return 4; // 音染色：电子管、低音谐波、clarity、cure、analogX、混响
-    return 5; // 输出：扬声器修正、LUFS、限幅器/主控
+    std::vector<juce::String> ids;
+    if (multiband)
+        ids = { "mbcEnable", "mbcBandCount", "mbc1Enable" };
+    else
+        ids = { "fetEnable" };
+    const juce::String prefix = multiband ? "mbc1" : "fet";
+    for (const char* suffix : { "Threshold", "Ratio", "KneeAuto", "Knee", "KneeMulti",
+             "GainAuto", "Gain", "NoClip", "AttackAuto", "Attack", "MaxAttack",
+             "ReleaseAuto", "Release", "MaxRelease", "Crest", "Adapt" })
+        ids.push_back(prefix + suffix);
+    return ids;
 }
 
 // 分频段参数（mbc3Threshold、de7Freq）按角色在所有频段间共用一个标签键：
@@ -95,14 +90,12 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
     initHann(hannLong_);
     spectrumDb_.fill(-96.0f);
 
-    // 分区顺序跟随引擎信号链（见上面的 pageOf），所以每个页签里的
-    // 分组都按处理顺序排列。
-    addGroup("groupConv", { "convEnable", "convCrossChannel" });
-    addGroup("groupDdc", { "ddcEnable" });
-    addGroup("groupSpecExt", { "specExtEnable", "specExtStrength", "specExtExciter" });
+    addGroup(inputPage, "groupConv", { "convEnable", "convCrossChannel" });
+    addGroup(inputPage, "groupDdc", { "ddcEnable" });
+    addGroup(inputPage, "groupCure", { "cureEnable", "curePreset" });
 
     {
-        auto& pg = *addGroup("groupEq", { "eqEnable", "eqBandCount" });
+        auto& pg = *addGroup(eqPage, "groupEq", { "eqEnable", "eqBandCount" });
         pg.curve = std::make_unique<v4h::EqCurve>(
             processor_.getParametersState(), v4h::EqCurve::Mode::Graphic);
         pg.curve->setSpectrum(spectrumDb_.data());
@@ -110,74 +103,55 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
     }
 
     {
-        auto& pg = *addGroup("groupDe", { "deEnable", "deBandCount",
+        auto& pg = *addGroup(eqPage, "groupDe", { "deEnable", "deBandCount",
             "de1Freq", "de1Q", "de1Gain", "de1Threshold", "de1Attack", "de1Release", "de1Type" });
         pg.curve = std::make_unique<v4h::EqCurve>(
             processor_.getParametersState(), v4h::EqCurve::Mode::Dynamic);
         pg.curve->setSpectrum(spectrumDb_.data());
         pg.curve->setLiveGains(deGainDb_);
-        // 点击图上的节点会把详情行切到那个频段。
-        pg.curve->onSelect = [this](int band) { selectDeBand(band); };
         pg.group.addAndMakeVisible(*pg.curve);
-        for (auto& row : pg.rows)
-            if (!row->isEnable && row->paramId != "deBandCount")
-                deBandRows_.push_back(row.get()); // 创建顺序 == 绑定顺序
+        addBandSelector(pg, 10);
     }
+    addGroup(eqPage, "groupSpecExt", { "specExtEnable", "specExtStrength", "specExtExciter" });
 
-    addGroup("groupVHE", { "vheEnable", "vheQuality" });
-    addGroup("groupField", { "fieldEnable", "fieldWidening", "fieldMidImage", "fieldDepth" });
-    addGroup("groupSi", { "siEnable" });
+    addGroup(stagePage, "groupVHE", { "vheEnable", "vheQuality" });
+    addGroup(stagePage, "groupField", { "fieldEnable", "fieldWidening", "fieldMidImage", "fieldDepth" });
+    addGroup(stagePage, "groupSi", { "siEnable" });
     groups_.back()->siView = std::make_unique<v4h::SiView>(processor_.getParametersState());
     groups_.back()->group.addAndMakeVisible(*groups_.back()->siView);
-    addGroup("groupDiff", { "diffEnable", "diffDelay", "diffReverse", "diffMix", "diffLpCutoff" });
-
-    addGroup("groupAGC", { "pgcEnable", "pgcStrength", "pgcMaxGain", "pgcOutputThreshold" });
-    {
-        // MBC 本体 + 选中频段的详情行（mbc1*）合并在一个分组里：分频条
-        // 下方依次是段数、频段启用等 17 行。选中频段时 selectMbcBand 把
-        // 这些行重新绑到 mbcN*。mbcEnable 是分组开关。
-        static const char* bandIds[] = { "Enable", "Threshold", "Ratio", "Knee", "KneeAuto",
-            "Gain", "GainAuto", "Attack", "AttackAuto", "Release", "ReleaseAuto", "KneeMulti",
-            "MaxAttack", "MaxRelease", "Crest", "Adapt", "NoClip" };
-        std::vector<juce::String> ids = { "mbcEnable", "mbcBandCount" };
-        for (const char* s : bandIds)
-            ids.push_back(juce::String("mbc1") + s);
-        auto& pg = *addGroup("groupMbc", ids);
-        for (auto& row : pg.rows)
-            if (!row->isEnable && row->paramId != "mbcBandCount")
-                mbcBandRows_.push_back(row.get()); // 创建顺序 == 绑定顺序
-        pg.strip = std::make_unique<v4h::XoverStrip>(processor_.getParametersState());
-        pg.strip->setBandGrDb(mbcGrDb_);
-        // 点击某个区间选中该频段；详情行跟着切换。
-        pg.strip->onSelect = [this](int band) { selectMbcBand(band); };
-        pg.group.addAndMakeVisible(*pg.strip);
-    }
-
-    addGroup("groupFet", { "fetEnable", "fetThreshold", "fetRatio", "fetKnee", "fetKneeAuto",
-        "fetGain", "fetGainAuto", "fetAttack", "fetAttackAuto", "fetRelease", "fetReleaseAuto",
-        "fetKneeMulti", "fetMaxAttack", "fetMaxRelease", "fetCrest", "fetAdapt", "fetNoClip" });
-    groups_.back()->grMeter = std::make_unique<v4h::GrMeter>(); // FET 压缩器 GR
-    groups_.back()->group.addAndMakeVisible(*groups_.back()->grMeter);
-    addGroup("groupDs", { "dsEnable", "dsXLow", "dsXHigh", "dsYLow", "dsYHigh",
-        "dsSideGainLow", "dsSideGainHigh", "dsStrength" });
-
-    addGroup("groupTube", { "tubeEnable", "tubeModel", "tubeDrive", "tubeMix" });
-    addGroup("groupPsyBass", { "pBassEnable", "pBassCutoff", "pBassIntensity",
-        "pBassHarmonicOrder", "pBassOriginalLevel" });
-    addGroup("groupBass", { "bassEnable", "bassMode", "bassFreq", "bassGain", "bassAntiPop" });
-    addGroup("groupBassMono", { "bassMonoEnable", "bassMonoMode", "bassMonoFreq",
-        "bassMonoGain", "bassMonoAntiPop" });
-    addGroup("groupClarity", { "clarityEnable", "clarityMode", "clarityGain" });
-    addGroup("groupCure", { "cureEnable", "curePreset" });
-    addGroup("groupAx", { "axEnable", "axMode" });
-    addGroup("groupReverb", { "reverbEnable", "reverbRoomSize", "reverbWidth", "reverbDamp",
+    addGroup(stagePage, "groupDiff", { "diffEnable", "diffDelay", "diffReverse", "diffMix", "diffLpCutoff" });
+    addGroup(stagePage, "groupReverb", { "reverbEnable", "reverbRoomSize", "reverbWidth", "reverbDamp",
         "reverbWet", "reverbDry" });
 
-    addGroup("groupSpk", { "spkEnable" });
-    addGroup("groupLufs", { "lufsEnable", "lufsTarget", "lufsMaxGain", "lufsSpeed" });
-    addGroup("groupMaster", { "limiterThreshold", "limiterVolume", "limiterPan" });
+    addGroup(dynamicsPage, "groupAGC", { "pgcEnable", "pgcStrength", "pgcMaxGain", "pgcOutputThreshold" });
+    {
+        auto& pg = *addGroup(dynamicsPage, "groupMbc", compressorParams(true));
+        pg.strip = std::make_unique<v4h::XoverStrip>(processor_.getParametersState());
+        pg.strip->setBandGrDb(mbcGrDb_);
+        pg.group.addAndMakeVisible(*pg.strip);
+        addBandSelector(pg, 5);
+    }
+
+    addGroup(dynamicsPage, "groupFet", compressorParams(false));
+    groups_.back()->grMeter = std::make_unique<v4h::GrMeter>(); // FET 压缩器 GR
+    groups_.back()->group.addAndMakeVisible(*groups_.back()->grMeter);
+    addGroup(dynamicsPage, "groupDs", { "dsEnable", "dsXLow", "dsXHigh", "dsYLow", "dsYHigh",
+        "dsSideGainLow", "dsSideGainHigh", "dsStrength" });
+
+    addGroup(tonePage, "groupBass", { "bassEnable", "bassMode", "bassFreq", "bassGain", "bassAntiPop" });
+    addGroup(tonePage, "groupBassMono", { "bassMonoEnable", "bassMonoMode", "bassMonoFreq",
+        "bassMonoGain", "bassMonoAntiPop" });
+    addGroup(tonePage, "groupPsyBass", { "pBassEnable", "pBassCutoff", "pBassIntensity",
+        "pBassHarmonicOrder", "pBassOriginalLevel" });
+    addGroup(tonePage, "groupClarity", { "clarityEnable", "clarityMode", "clarityGain" });
+    addGroup(tonePage, "groupTube", { "tubeEnable", "tubeModel", "tubeDrive", "tubeMix" });
+    addGroup(tonePage, "groupAx", { "axEnable", "axMode" });
+
+    addGroup(outputPage, "groupMaster", { "limiterThreshold", "limiterVolume", "limiterPan" });
     groups_.back()->grMeter = std::make_unique<v4h::GrMeter>(); // 输出限幅器 GR
     groups_.back()->group.addAndMakeVisible(*groups_.back()->grMeter);
+    addGroup(outputPage, "groupLufs", { "lufsEnable", "lufsTarget", "lufsMaxGain", "lufsSpeed" });
+    addGroup(outputPage, "groupSpk", { "spkEnable" });
 
     // 先完成所有子控件，再同步一次宿主参数和初始展开状态。
     for (auto& pg : groups_)
@@ -231,6 +205,13 @@ ViPER4HostAudioProcessorEditor::ViPER4HostAudioProcessorEditor(ViPER4HostAudioPr
         pageButtons_[i].setClickingTogglesState(true);
         pageButtons_[i].setRadioGroupId(1);
         pageButtons_[i].onClick = [this, i] {
+            if (!pageButtons_[i].getToggleState())
+                return;
+            if (currentPage_ == i)
+            {
+                viewport_.setViewPosition(0, 0);
+                return;
+            }
             scrollY_[(size_t) currentPage_] = viewport_.getViewPositionY();
             currentPage_ = i;
             resized();
@@ -712,13 +693,13 @@ void ViPER4HostAudioProcessorEditor::renamePresetDialog(const juce::File& file)
 }
 
 ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addGroup(
-    const juce::String& groupId, std::vector<juce::String> paramIds)
+    int page, const juce::String& groupId, const std::vector<juce::String>& paramIds)
 {
     auto pg = std::make_unique<ParamGroup>();
     // 在创建滑块数值框之前就让分组继承编辑器主题。
     content_.addAndMakeVisible(pg->group);
     pg->groupId = groupId;
-    pg->page = pageOf(groupId);
+    pg->page = page;
     auto& fold = pg->fold;
     fold.glyph = groupId == "groupConv" ? v4h::theme::Icon::disc
         : static_cast<v4h::theme::Icon>(pg->page);
@@ -735,6 +716,8 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
         fold.onClick = [this, &group = *pg] {
             group.collapsed = !group.fold.getToggleState();
             resized();
+            if (!group.collapsed)
+                revealGroup(group);
         };
     }
     pg->group.addAndMakeVisible(fold);
@@ -768,8 +751,13 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
     {
         auto row = std::make_unique<ParamRow>();
         // 只有分组的启用开关进标题栏，其余参数行进网格。
-        const bool isTitleToggle = id == enableId;
-        bindRow(*row, id, lang, pg->group, isTitleToggle);
+        row->isEnable = id == enableId;
+        bindRow(*row, id, lang, pg->group);
+        if (row->isEnable)
+            row->toggle.onClick = [this, &group = *pg, &toggle = row->toggle] {
+                if (toggle.getToggleState() && toggle.hasKeyboardFocus(false))
+                    revealGroup(group);
+            };
         pg->rows.push_back(std::move(row));
     }
 
@@ -787,24 +775,35 @@ ViPER4HostAudioProcessorEditor::ParamGroup* ViPER4HostAudioProcessorEditor::addG
     return groups_.back().get();
 }
 
-// addGroup 和 select*Band 重绑定助手共用的行构建逻辑。附着每次从零
-// 重建，所以重绑定就是用新 id 调一次 bindRow。titleEnable=false 时
-// "*Enable" 参数保持普通开关行。
+void ViPER4HostAudioProcessorEditor::revealGroup(const ParamGroup& pg)
+{
+    if (!pg.group.isVisible())
+        return;
+    const auto area = viewport_.getViewArea();
+    const auto card = pg.group.getBounds().expanded(0, gap);
+    // 短卡只滚到能看到全部参数的位置；长卡从标题开始读。
+    if (!area.contains(card))
+        viewport_.setViewPosition(0, juce::jmin(card.getY(), card.getBottom() - area.getHeight()));
+}
+
 void ViPER4HostAudioProcessorEditor::bindRow(ParamRow& row, const juce::String& id,
-    const juce::String& languageCode, juce::Component& parent, bool titleEnable)
+    const juce::String& languageCode, juce::Component& parent)
 {
     auto& apvts = processor_.getParametersState();
     auto* param = apvts.getParameter(id);
     jassert(param != nullptr);
     row.paramId = id;
-    row.isEnable = titleEnable && id.endsWith("Enable");
     row.sliderAttachment.reset();
     row.comboAttachment.reset();
     row.buttonAttachment.reset();
 
     if (dynamic_cast<juce::AudioParameterBool*>(param) != nullptr)
     {
+        row.toggle.onClick = nullptr;
         row.buttonAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(apvts, id, row.toggle);
+        // ButtonAttachment 的同步通知也覆盖宿主自动化和预设载入。
+        if (id.endsWith("Auto"))
+            row.toggle.onClick = [this] { resized(); };
         parent.addAndMakeVisible(row.toggle);
     }
     else if (auto* choiceParam = dynamic_cast<juce::AudioParameterChoice*>(param))
@@ -826,6 +825,13 @@ void ViPER4HostAudioProcessorEditor::bindRow(ParamRow& row, const juce::String& 
             false, 90, 28);
         row.label.setJustificationType(juce::Justification::centredLeft);
         row.sliderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, id, row.slider);
+        if (id.startsWith("de") && id.endsWith("Freq"))
+        {
+            // 仅改变滑块的位置映射，使低频部分与频响图一样容易微调。
+            row.slider.setNormalisableRange({ row.slider.getMinimum(), row.slider.getMaximum(),
+                [](double lo, double hi, double t) { return lo * std::pow(hi / lo, t); },
+                [](double lo, double hi, double v) { return std::log(v / lo) / std::log(hi / lo); } });
+        }
     }
 
     if (!row.isEnable)
@@ -836,26 +842,45 @@ void ViPER4HostAudioProcessorEditor::bindRow(ParamRow& row, const juce::String& 
     }
 }
 
-void ViPER4HostAudioProcessorEditor::selectDeBand(int band)
+void ViPER4HostAudioProcessorEditor::addBandSelector(ParamGroup& pg, int maxBands)
 {
-    selectedDeBand_ = juce::jlimit(0, 9, band);
-    static const char* suffixes[] = { "Freq", "Q", "Gain", "Threshold", "Attack", "Release", "Type" };
-    const auto lang = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
-    const auto pfx = "de" + juce::String(selectedDeBand_ + 1);
-    for (size_t i = 0; i < deBandRows_.size() && i < sizeof(suffixes) / sizeof(suffixes[0]); ++i)
-        bindRow(*deBandRows_[i], pfx + suffixes[i], lang, *deBandRows_[i]->label.getParentComponent());
+    const auto select = [this, &pg](int band) { selectBand(pg, band); };
+    if (pg.curve)
+        pg.curve->onSelect = select;
+    else
+        pg.strip->onSelect = select;
+    const juce::String prefix = pg.curve ? "de1" : "mbc1";
+    for (auto& row : pg.rows)
+        if (row->paramId.startsWith(prefix))
+            row->bandSuffix = row->paramId.substring(prefix.length());
+    for (int index = 0; index < maxBands; ++index)
+    {
+        auto button = std::make_unique<juce::TextButton>(juce::String(index + 1));
+        button->onClick = [select, index] { select(index); };
+        button->setToggleable(true);
+        pg.group.addChildComponent(*button);
+        pg.bandButtons.push_back(std::move(button));
+    }
+    pg.bandButtons.front()->setToggleState(true, juce::dontSendNotification);
 }
 
-void ViPER4HostAudioProcessorEditor::selectMbcBand(int band)
+void ViPER4HostAudioProcessorEditor::selectBand(ParamGroup& pg, int band)
 {
-    selectedMbcBand_ = juce::jlimit(0, 4, band);
-    static const char* suffixes[] = { "Enable", "Threshold", "Ratio", "Knee", "KneeAuto",
-        "Gain", "GainAuto", "Attack", "AttackAuto", "Release", "ReleaseAuto", "KneeMulti",
-        "MaxAttack", "MaxRelease", "Crest", "Adapt", "NoClip" };
+    if (band < 0 || band >= pg.bandCount || band == pg.selectedBand)
+        return;
+    pg.bandButtons[(size_t) pg.selectedBand]->setToggleState(false, juce::dontSendNotification);
+    pg.selectedBand = band;
+    pg.bandButtons[(size_t) band]->setToggleState(true, juce::dontSendNotification);
+    if (pg.curve)
+        pg.curve->setSelectedBand(band);
+    else
+        pg.strip->setSelectedBand(band);
     const auto lang = v4h::localisation::normaliseLanguageCode(processor_.getUiLanguage());
-    const auto pfx = "mbc" + juce::String(selectedMbcBand_ + 1);
-    for (size_t i = 0; i < mbcBandRows_.size() && i < sizeof(suffixes) / sizeof(suffixes[0]); ++i)
-        bindRow(*mbcBandRows_[i], pfx + suffixes[i], lang, *mbcBandRows_[i]->label.getParentComponent(), false);
+    const auto prefix = (pg.curve ? "de" : "mbc") + juce::String(band + 1);
+    for (auto& row : pg.rows)
+        if (row->bandSuffix.isNotEmpty())
+            bindRow(*row, prefix + row->bandSuffix, lang, pg.group);
+    resized();
 }
 
 // 页签上的薄荷绿指示灯反映实际开关状态，与展开状态无关。
@@ -893,26 +918,19 @@ void ViPER4HostAudioProcessorEditor::updateBands()
     for (auto& pg : groups_)
     {
         const auto& gid = pg->groupId;
-        if (gid == "groupEq")
-        {
-            if (pg->curve != nullptr)
-                pg->curve->setBands("eqBand", eqN);
-        }
-        else if (gid == "groupDe")
-        {
-            if (pg->curve != nullptr)
-                pg->curve->setBands("de", deN);
-        }
-        else if (gid == "groupMbc")
-        {
-            if (pg->strip != nullptr)
-                pg->strip->setBands(mbcN);
-        }
+        if (!pg->curve && !pg->strip)
+            continue;
+        const int count = pg->strip ? mbcN : gid == "groupEq" ? eqN : deN;
+        if (pg->bandCount == count)
+            continue;
+        pg->bandCount = count;
+        if (pg->curve)
+            pg->curve->setBands(gid == "groupEq" ? "eqBand" : "de", count);
+        else
+            pg->strip->setBands(count);
+        if (pg->selectedBand >= count)
+            selectBand(*pg, count - 1);
     }
-    if (selectedDeBand_ >= deN)
-        selectDeBand(deN - 1); // 详情行跟随变小的频段数
-    if (selectedMbcBand_ >= mbcN)
-        selectMbcBand(mbcN - 1);
     resized();
 }
 
@@ -956,6 +974,7 @@ void ViPER4HostAudioProcessorEditor::loadFile(ParamGroup& group, const juce::Fil
     {
         group.filePad.failed = true;
         group.filePad.status = v4h::localisation::tr(processor_.getUiLanguage(), error);
+        group.filePad.setDescription(group.filePad.status);
         group.filePad.repaint();
     }
 }
@@ -995,6 +1014,8 @@ void ViPER4HostAudioProcessorEditor::relabelAll(const juce::String& languageCode
     {
         pg->group.setText(tr(lang, pg->groupId));
         pg->fold.setButtonText(pg->group.getText());
+        for (auto& button : pg->bandButtons)
+            button->setTitle(tr(lang, "editBand") + " " + button->getButtonText());
         for (auto& row : pg->rows)
         {
             const auto name = row->isEnable ? pg->group.getText() : tr(lang, labelKey(row->paramId));

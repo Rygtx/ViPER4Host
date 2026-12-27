@@ -12,6 +12,7 @@
 #include "Theme.h"
 
 #include <JuceHeader.h>
+#include <array>
 #include <cmath>
 
 namespace v4h
@@ -23,39 +24,31 @@ public:
     explicit SiView(juce::AudioProcessorValueTreeState& state)
         : apvts(state)
     {
-        setMouseClickGrabsKeyboardFocus(false);
-        // 换状态树（预设载入 / A/B 切换）后参数值会变，没有附着的话
-        // 画的是旧值——与 EqCurve / XoverStrip 的附着回调同款。
-        for (const auto* id : widthIds)
-            attachments.push_back(std::make_unique<juce::ParameterAttachment>(
-                *apvts.getParameter(id), [this](float) { repaint(); }, nullptr));
-        for (const auto* id : { "siLowCrossover", "siHighCrossover" })
-            attachments.push_back(std::make_unique<juce::ParameterAttachment>(
-                *apvts.getParameter(id), [this](float) { repaint(); }, nullptr));
+        setWantsKeyboardFocus(true);
+        for (size_t i = 0; i < ids.size(); ++i)
+        {
+            auto& param = *apvts.getParameter(ids[i]);
+            controls[i] = std::make_unique<juce::ParameterAttachment>(
+                param, [this](float) { repaint(); }, nullptr);
+        }
     }
+
+    ~SiView() override { finishDrag(); }
 
 private:
     static constexpr float minFreq = 20.0f, maxFreq = 20000.0f;
-    static constexpr const char* widthIds[3] = { "siLowWidth", "siMidWidth", "siHighWidth" };
+    // 从下往上依次是低频、分频线、中频、分频线、高频。
+    static constexpr std::array<const char*, 5> ids {
+        "siLowWidth", "siLowCrossover", "siMidWidth", "siHighCrossover", "siHighWidth"
+    };
     static constexpr const char* zoneKeys[3] = { "siZoneLow", "siZoneMid", "siZoneHigh" };
 
-    juce::RangedAudioParameter* rp(const juce::String& id) const
+    static bool isLine(int index) { return index == 1 || index == 3; }
+
+    float value(int index) const
     {
-        return dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id));
+        return apvts.getRawParameterValue(ids[(size_t) index])->load();
     }
-    float valueOf(const juce::String& id) const
-    {
-        auto* p = rp(id);
-        return p != nullptr ? p->convertFrom0to1(p->getValue()) : 1.0f;
-    }
-    void setValue(const juce::String& id, float v)
-    {
-        if (auto* p = rp(id))
-            p->setValueNotifyingHost(p->convertTo0to1(v));
-    }
-    float widthOf(int zone) const { return juce::jlimit(0.0f, 2.0f, valueOf(widthIds[zone])); }
-    float lowCross() const { return valueOf("siLowCrossover"); }
-    float highCross() const { return valueOf("siHighCrossover"); }
 
     juce::Rectangle<float> fieldRect() const
     {
@@ -74,187 +67,169 @@ private:
         return minFreq * std::pow(10.0, (r.getBottom() - y) / r.getHeight()
             * (std::log10(maxFreq) - std::log10(minFreq)));
     }
-    // y 落在哪个频段？0 = 低频，1 = 中频，2 = 高频。
-    int zoneAt(float y) const
+    juce::Rectangle<float> trackArea() const
     {
-        return y < yOf(highCross()) ? 2 : (y < yOf(lowCross()) ? 1 : 0);
+        // 左侧频段名和右侧数值各自保留空间，0–2 倍全程可见。
+        return fieldRect().withTrimmedLeft(78.0f).withTrimmedRight(65.0f);
     }
 
-    // --- 鼠标 -------------------------------------------------------------
+    int hit(juce::Point<float> pos) const
+    {
+        if (!fieldRect().contains(pos))
+            return -1;
+        const float low = yOf(value(1)), high = yOf(value(3));
+        if (std::abs(pos.y - low) < 8.0f)
+            return 1;
+        if (std::abs(pos.y - high) < 8.0f)
+            return 3;
+        return pos.y < high ? 4 : pos.y < low ? 2 : 0;
+    }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        const auto r = fieldRect();
-        const float dLow = std::abs(e.position.y - yOf(lowCross()));
-        const float dHigh = std::abs(e.position.y - yOf(highCross()));
-        if (dLow < 8.0f && dLow <= dHigh)
-            dragCross = 1; // 低/中分频线
-        else if (dHigh < 8.0f)
-            dragCross = 2; // 中/高分频线
-        else
-            dragZone = zoneAt(e.position.y);
-        if (dragCross <= 0 && dragZone < 0)
+        if (!e.mods.isLeftButtonDown())
             return;
-        gesture(true);
-        if (dragZone >= 0)
-            setValue(widthIds[dragZone], widthFromX(e.position.x, r));
+        drag = hit(e.position);
+        if (drag < 0)
+            return;
+        selected = drag;
+        grabKeyboardFocus();
+        controls[(size_t) drag]->beginGesture();
+        if (!isLine(drag) && trackArea().contains(e.position))
+            mouseDrag(e);
         repaint();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        const auto r = fieldRect();
-        if (dragCross == 1)
-            setValue("siLowCrossover", (float) juce::jlimit(80.0, 400.0, freqOf(e.position.y)));
-        else if (dragCross == 2)
-            setValue("siHighCrossover", (float) juce::jlimit(2000.0, 8000.0, freqOf(e.position.y)));
-        else if (dragZone >= 0)
-            setValue(widthIds[dragZone], widthFromX(e.position.x, r));
-        else
+        if (drag < 0)
             return;
+        const auto track = trackArea();
+        const auto next = isLine(drag) ? (float) freqOf(e.position.y)
+            : 2.0f * (e.position.x - track.getX()) / track.getWidth();
+        controls[(size_t) drag]->setValueAsPartOfGesture(next);
+    }
+
+    void finishDrag()
+    {
+        if (drag >= 0)
+            controls[(size_t) drag]->endGesture();
+        drag = -1;
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        finishDrag();
+        mouseMove(e);
         repaint();
-    }
-
-    void mouseUp(const juce::MouseEvent&) override
-    {
-        gesture(false);
-        dragCross = dragZone = -1;
-    }
-
-    static float widthFromX(float x, const juce::Rectangle<float>& r)
-    {
-        // 左缘 -> 0（单声道），中心 -> 1（不变），右缘 -> 2
-        return juce::jlimit(0.0f, 2.0f, 2.0f * (x - r.getX()) / r.getWidth());
-    }
-
-    void gesture(bool begin)
-    {
-        for (const auto* id : { "siLowCrossover", "siHighCrossover" })
-            if (dragCross > 0 || !begin)
-                if (auto* p = rp(id))
-                    begin ? p->beginChangeGesture() : p->endChangeGesture();
-        if (dragZone >= 0)
-            if (auto* p = rp(widthIds[dragZone]))
-                begin ? p->beginChangeGesture() : p->endChangeGesture();
     }
 
     void mouseMove(const juce::MouseEvent& e) override
     {
-        const auto r = fieldRect();
-        const float dLow = std::abs(e.position.y - yOf(lowCross()));
-        const float dHigh = std::abs(e.position.y - yOf(highCross()));
-        const int cros = dLow < 8.0f && dLow <= dHigh ? 1 : (dHigh < 8.0f ? 2 : -1);
-        const int zone = cros > 0 ? -1 : zoneAt(e.position.y);
-        setMouseCursor(cros > 0 ? juce::MouseCursor::UpDownResizeCursor
-                                : juce::MouseCursor::PointingHandCursor);
-        if (zone != hoverZone || cros != hoverCross)
-        {
-            hoverZone = zone;
-            hoverCross = cros;
-            repaint();
-        }
+        const int index = hit(e.position);
+        if (hover == index)
+            return;
+        hover = index;
+        setMouseCursor(isLine(hover) ? juce::MouseCursor::UpDownResizeCursor
+            : hover >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        repaint();
     }
 
     void mouseExit(const juce::MouseEvent&) override
     {
-        hoverZone = hoverCross = -1;
+        hover = -1;
         repaint();
+    }
+
+    void resetControl(int index)
+    {
+        auto& param = *apvts.getParameter(ids[(size_t) index]);
+        controls[(size_t) index]->setValueAsCompleteGesture(param.convertFrom0to1(param.getDefaultValue()));
     }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        // 只有宽度会重置；分频线没有有意义的公共默认值。
-        if (std::abs(e.position.y - yOf(lowCross())) < 8.0f
-            || std::abs(e.position.y - yOf(highCross())) < 8.0f)
-            return;
-        const int zone = zoneAt(e.position.y);
-        if (zone >= 0)
-            if (auto* p = rp(widthIds[zone]))
-                p->setValueNotifyingHost(p->getDefaultValue()); // 回到 1.0
+        if (selected >= 0 && !e.mods.isPopupMenu() && hit(e.position) == selected)
+            resetControl(selected);
     }
 
-    // --- 绘制 -------------------------------------------------------------
+    void focusGained(FocusChangeType) override { repaint(); }
+    void focusLost(FocusChangeType) override { repaint(); }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (drag >= 0)
+            return false;
+        const int code = key.getKeyCode();
+        if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+        {
+            selected = juce::jlimit(0, 4, selected + (code == juce::KeyPress::upKey ? 1 : -1));
+            repaint();
+            return true;
+        }
+        if (code == juce::KeyPress::homeKey)
+        {
+            resetControl(selected);
+            return true;
+        }
+        if (code != juce::KeyPress::leftKey && code != juce::KeyPress::rightKey)
+            return false;
+        const float step = isLine(selected) ? (selected == 1 ? 1.0f : 10.0f) : 0.01f;
+        const float delta = (key.getModifiers().isShiftDown() ? 10.0f : 1.0f) * step;
+        controls[(size_t) selected]->setValueAsCompleteGesture(
+            value(selected) + (code == juce::KeyPress::rightKey ? delta : -delta));
+        return true;
+    }
 
     void paint(juce::Graphics& g) override
     {
         using namespace theme;
         const auto lang = apvts.state.getProperty("uiLanguage", "en").toString();
         const auto r = fieldRect();
-
+        const auto track = trackArea();
+        const int active = drag >= 0 ? drag : hover >= 0 ? hover : hasKeyboardFocus(false) ? selected : -1;
         g.setColour(c(scope));
         g.fillRoundedRectangle(r, 10.0f);
-
-        // 中线（单声道参考）
-        g.setColour(c(grid).brighter(0.2f));
-        g.fillRect(juce::Rectangle<float>(r.getCentreX(), r.getY(), 1.0f, r.getHeight()));
-
-        // 频段：区域标签 + 从中心展开的宽度条
+        g.setFont(juce::FontOptions(13.0f));
+        for (int index : { 0, 2, 4 })
         {
-            juce::Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(r.toNearestInt()); // 宽度 > 1 时会越出场区
-            for (int zone = 0; zone < 3; ++zone)
-            {
-                const float yTop = zone == 2 ? r.getY() : yOf(zone == 1 ? highCross() : lowCross());
-                const float yBottom = zone == 0 ? r.getBottom() : yOf(zone == 1 ? lowCross() : highCross());
-                const auto zoneRect = juce::Rectangle<float>(r.getX(), yTop, r.getWidth(), yBottom - yTop);
-                const float halfW = widthOf(zone) * r.getWidth() * 0.5f;
-
-                g.setColour(c(mint).withAlpha(zone == hoverZone || zone == dragZone ? 0.28f : 0.14f));
-                g.fillRoundedRectangle(r.getCentreX() - halfW, zoneRect.getCentreY() - 9.0f,
-                    halfW * 2.0f, 18.0f, 4.0f);
-                g.setColour(c(mint).withAlpha(zone == hoverZone || zone == dragZone ? 0.9f : 0.5f));
-                g.drawRoundedRectangle(r.getCentreX() - halfW, zoneRect.getCentreY() - 9.0f,
-                    halfW * 2.0f, 18.0f, 4.0f, 1.4f);
-            }
-        }
-
-        g.setFont(juce::Font(juce::FontOptions(12.5f)));
-        for (int zone = 0; zone < 3; ++zone)
-        {
-            const float yTop = zone == 2 ? r.getY() : yOf(zone == 1 ? highCross() : lowCross());
-            const float yBottom = zone == 0 ? r.getBottom() : yOf(zone == 1 ? lowCross() : highCross());
+            const float top = index == 4 ? r.getY() : yOf(value(index + 1));
+            const float bottom = index == 0 ? r.getBottom() : yOf(value(index - 1));
+            const float y = (top + bottom) * 0.5f;
+            const float width = value(index);
+            const float x = track.getX() + width * track.getWidth() * 0.5f;
+            const auto tint = active == index ? cream : mint;
+            g.setColour(c(active == index ? cream : scale));
+            g.drawFittedText(localisation::tr(lang, zoneKeys[index / 2]),
+                { (int) r.getX() + 9, (int) y - 10, 59, 20 }, juce::Justification::centredLeft, 1);
+            g.drawText(juce::String(width, 2) + "x",
+                juce::Rectangle<float>(track.getRight() + 10, y - 10, 45, 20), juce::Justification::centredRight);
+            g.setColour(c(grid));
+            g.fillRoundedRectangle(track.getX(), y - 3, track.getWidth(), 6, 3);
             g.setColour(c(scale));
-            g.drawText(v4h::localisation::tr(lang, zoneKeys[zone]),
-                juce::Rectangle<float>(r.getX() + 6.0f, yTop, 60.0f, yBottom - yTop),
-                juce::Justification::centredLeft);
+            g.drawVerticalLine(juce::roundToInt(track.getCentreX()), y - 8, y + 8);
+            g.setColour(c(tint));
+            g.fillRoundedRectangle(track.getX(), y - 3, x - track.getX(), 6, 3);
+            g.fillEllipse(x - 6, y - 6, 12, 12);
         }
-
-        // 分频线（纵向拖动）
-        for (int line = 1; line <= 2; ++line)
+        for (int line : { 1, 3 })
         {
-            const float y = yOf(line == 1 ? lowCross() : highCross());
-            const bool active = line == dragCross || line == hoverCross;
-            g.setColour(active ? c(cream) : c(panel));
-            g.fillRect(juce::Rectangle<float>(r.getX() + 3.0f, y - 1.0f, r.getWidth() - 6.0f, 2.0f));
-            g.fillEllipse(r.getX() + 3.0f, y - 4.0f, 8.0f, 8.0f);
-            g.fillEllipse(r.getRight() - 11.0f, y - 4.0f, 8.0f, 8.0f);
+            const float y = yOf(value(line));
+            g.setColour(c(line == active ? cream : scale));
+            g.drawLine(r.getX() + 7, y, r.getRight() - 7, y, line == active ? 2.0f : 1.0f);
+            g.fillEllipse(r.getX() + 4, y - 3, 6, 6);
+            g.fillEllipse(r.getRight() - 10, y - 3, 6, 6);
+            auto tag = juce::Rectangle<float>(76, 17).withCentre({ r.getCentreX(), y });
+            g.setColour(c(line == active ? cream : grid));
+            g.fillRoundedRectangle(tag, 6);
+            g.setColour(c(line == active ? scope : panel));
+            g.drawText(freqText(value(line)), tag, juce::Justification::centred);
         }
-
-        // 读数：悬停频段的宽度，或分频频率
-        g.setFont(juce::Font(juce::FontOptions(12.5f)));
-        g.setColour(c(panel));
-        juce::String readout;
-        if (dragCross > 0 || hoverCross > 0)
-        {
-            const int line = dragCross > 0 ? dragCross : hoverCross;
-            const float f = line == 1 ? lowCross() : highCross();
-            readout = freqText(f);
-        }
-        else if (dragZone >= 0 || hoverZone >= 0)
-        {
-            const int zone = dragZone >= 0 ? dragZone : hoverZone;
-            readout = v4h::localisation::tr(lang, zoneKeys[zone]) + "  "
-                + juce::String(widthOf(zone), 2) + "x";
-        }
-        if (readout.isNotEmpty())
-            g.drawText(readout,
-                juce::Rectangle<float>(r.getX(), r.getY() + 2.0f, r.getWidth() - 8.0f, 14.0f),
-                juce::Justification::centredRight);
     }
 
     juce::AudioProcessorValueTreeState& apvts;
-    int dragCross = -1, dragZone = -1, hoverCross = -1, hoverZone = -1;
-    std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
+    int selected = 2, hover = -1, drag = -1;
+    std::array<std::unique_ptr<juce::ParameterAttachment>, ids.size()> controls;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SiView)
 };

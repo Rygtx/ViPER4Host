@@ -19,13 +19,20 @@ public:
     explicit XoverStrip(juce::AudioProcessorValueTreeState& state)
         : apvts(state)
     {
-        setMouseClickGrabsKeyboardFocus(false);
+        setWantsKeyboardFocus(true);
     }
+
+    ~XoverStrip() override { finishDrag(); }
 
     // `bands` 个频段需要 bands-1 个分频参数（mbcCross1..N）。
     void setBands(int bands)
     {
-        bandCount = juce::jlimit(1, 5, bands);
+        const int nextCount = juce::jlimit(1, 5, bands);
+        if (bandCount == nextCount)
+            return;
+        finishDrag();
+        hoverCross = -1;
+        bandCount = nextCount;
         selected = juce::jlimit(0, bandCount - 1, selected);
         attachments.clear();
         for (int c = 1; c < bandCount; ++c)
@@ -33,9 +40,17 @@ public:
             attachments.push_back(std::make_unique<juce::ParameterAttachment>(
                 *apvts.getParameter("mbcCross" + juce::String(c)),
                 [this](float) { repaint(); }, nullptr));
-            attachments.back()->sendInitialUpdate();
         }
         repaint();
+    }
+
+    void setSelectedBand(int index)
+    {
+        if (index >= 0 && index < bandCount && selected != index)
+        {
+            selected = index;
+            repaint();
+        }
     }
 
     // 各频段的实时增益衰减（负 dB 值），由编辑器的量表传入。
@@ -55,11 +70,6 @@ private:
     {
         auto* p = rp("mbcCross" + juce::String(c));
         return p != nullptr ? p->convertFrom0to1(p->getValue()) : 1000.0f;
-    }
-    void setCross(int c, float f)
-    {
-        if (auto* p = rp("mbcCross" + juce::String(c)))
-            p->setValueNotifyingHost(p->convertTo0to1(f));
     }
 
     juce::Rectangle<float> bar() const
@@ -85,7 +95,11 @@ private:
     {
         const float lo = c > 1 ? crossValue(c - 1) : minFreq;
         const float hi = c < bandCount - 1 ? crossValue(c + 1) : maxFreq;
-        return juce::jlimit(lo, hi, f);
+        // 留出手柄间隙。旧预设若已有交叠，允许往外拖开。
+        if (lo >= hi)
+            return crossValue(c);
+        const float margin = juce::jmin(12.0f, (xOf(hi) - xOf(lo)) * 0.25f);
+        return juce::jlimit((float) freqOf(xOf(lo) + margin), (float) freqOf(xOf(hi) - margin), f);
     }
 
     int pickHandle(juce::Point<float> pos) const
@@ -126,21 +140,22 @@ private:
             repaint();
             return;
         }
+        if (!e.mods.isLeftButtonDown())
+            return;
         dragCross = pickHandle(e.position);
         if (dragCross > 0)
         {
-            if (auto* p = rp("mbcCross" + juce::String(dragCross)))
-                p->beginChangeGesture();
+            startX = xOf(crossValue(dragCross));
+            attachments[(size_t) dragCross - 1]->beginGesture();
         }
         else
         {
             const int band = pickBand(e.position);
             if (band >= 0 && band != selected)
             {
-                selected = band;
+                setSelectedBand(band);
                 if (onSelect)
                     onSelect(selected);
-                repaint();
             }
         }
     }
@@ -149,17 +164,40 @@ private:
     {
         if (dragCross <= 0)
             return;
-        setCross(dragCross,
-            (float) juce::jlimit(minFreq, maxFreq, clampedFreq(dragCross, (float) freqOf(e.position.x))));
+        const float hz = (float) freqOf(startX + e.getDistanceFromDragStartX());
+        attachments[(size_t) dragCross - 1]->setValueAsPartOfGesture(clampedFreq(dragCross, hz));
+    }
+
+    void finishDrag()
+    {
+        if (dragCross > 0)
+            attachments[(size_t) dragCross - 1]->endGesture();
+        dragCross = -1;
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        finishDrag();
+        mouseMove(e);
         repaint();
     }
 
-    void mouseUp(const juce::MouseEvent&) override
+    void focusGained(FocusChangeType) override { repaint(); }
+    void focusLost(FocusChangeType) override { repaint(); }
+
+    bool keyPressed(const juce::KeyPress& key) override
     {
-        if (dragCross > 0)
-            if (auto* p = rp("mbcCross" + juce::String(dragCross)))
-                p->endChangeGesture();
-        dragCross = -1;
+        const int code = key.getKeyCode();
+        if (dragCross > 0 || (code != juce::KeyPress::leftKey && code != juce::KeyPress::rightKey))
+            return false;
+        const int next = selected + (code == juce::KeyPress::rightKey ? 1 : -1);
+        if (next >= 0 && next < bandCount)
+        {
+            setSelectedBand(next);
+            if (onSelect)
+                onSelect(selected);
+        }
+        return true;
     }
 
     void mouseMove(const juce::MouseEvent& e) override
@@ -182,10 +220,11 @@ private:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         const int c = pickHandle(e.position);
-        if (c <= 0)
+        if (c <= 0 || e.mods.isPopupMenu())
             return;
         if (auto* p = rp("mbcCross" + juce::String(c)))
-            p->setValueNotifyingHost(p->getDefaultValue());
+            attachments[(size_t) c - 1]->setValueAsCompleteGesture(
+                clampedFreq(c, p->convertFrom0to1(p->getDefaultValue())));
     }
 
     void paint(juce::Graphics& g) override
@@ -214,10 +253,12 @@ private:
         {
             const float lo = band == 0 ? b.getX() : xOf(crossValue(band));
             const float hi = band == bandCount - 1 ? b.getRight() : xOf(crossValue(band + 1));
+            if (hi <= lo)
+                continue;
             if (band == selected)
             {
-                g.setColour(c(mint).withAlpha(0.12f));
-                g.fillRect(juce::Rectangle<float>(lo, b.getY(), hi - lo, b.getHeight()));
+                g.setColour(c(mint).withAlpha(hasKeyboardFocus(false) ? 0.32f : 0.20f));
+                g.fillRoundedRectangle(lo, b.getY(), hi - lo, b.getHeight(), 6.0f);
             }
             // 该频段的实时增益衰减柱（0..-grRange dB -> 柱高），超量程变红
             if (bandGrDb != nullptr)
@@ -230,12 +271,16 @@ private:
                 if (h > 1.0f)
                 {
                     g.setColour(c(raw > grRange ? danger : gr));
-                    g.fillRect(juce::Rectangle<float>((lo + hi) * 0.5f - 3.0f, b.getBottom() - 4.0f - h, 6.0f, h));
+                    const float x = (lo + hi) * 0.5f + juce::jmin(12.0f, (hi - lo) * 0.25f);
+                    g.fillRect(x - 2.0f, b.getBottom() - 4.0f - h, 4.0f, h);
                 }
             }
-            g.setColour(band == selected ? c(cream) : c(scale));
-            g.drawText(juce::String(band + 1), juce::Rectangle<float>(lo, b.getY(), hi - lo, b.getHeight()),
-                juce::Justification::centred);
+            if (hi - lo > 20.0f)
+            {
+                g.setColour(band == selected ? c(cream) : c(scale));
+                g.drawText(juce::String(band + 1), juce::Rectangle<float>(lo, b.getY(), hi - lo, b.getHeight()),
+                    juce::Justification::centred);
+            }
         }
 
         // 分频手柄
@@ -271,6 +316,7 @@ private:
 
     juce::AudioProcessorValueTreeState& apvts;
     int bandCount = 0, selected = 0, hoverCross = -1, dragCross = -1;
+    float startX = 0.0f;
     float grRange = 24.0f;
     const float* bandGrDb = nullptr;
     std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;

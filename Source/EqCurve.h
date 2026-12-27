@@ -1,7 +1,7 @@
 #pragma once
 
 // 图形 EQ（固定 ISO 频点，拖动 = 增益）和动态 EQ（可拖动的频率+增益节点，
-// 单击 = 选中频段，滚轮 = 微调增益，双击 = 重置增益）共用的频响曲线编辑器。
+// 单击 = 选中频段，双击 = 重置增益）共用的频响曲线编辑器。
 //
 // 动态模式画出所有频段 RBJ 双二阶响应之和；图形模式复刻引擎自己的带通
 // 分节算法（MinPhaseIIRCoeffs），并做了归一化，让平直设置真的画在 0 dB。
@@ -33,6 +33,8 @@ public:
         setWantsKeyboardFocus(true);
     }
 
+    ~EqCurve() override { finishDrag(); }
+
     // 来自编辑器的实时数据（定时器接管前可能为空）。
     static constexpr int kSpectrumPoints = 128;
     void setSpectrum(const float* db) { spectrumDb = db; }
@@ -42,6 +44,7 @@ public:
         if (fs > 0.0 && fs != fsDraw)
         {
             fsDraw = fs;
+            response.clear();
             repaint();
         }
     }
@@ -75,8 +78,13 @@ public:
     // 重建参数附着。
     void setBands(const juce::String& paramPrefix, int count)
     {
+        const int nextCount = juce::jlimit(1, isDynamic() ? 10 : 31, count);
+        if (prefix == paramPrefix && nextCount == bandCount)
+            return;
+        finishDrag();
+        hover = -1;
         prefix = paramPrefix;
-        bandCount = juce::jlimit(1, 31, count);
+        bandCount = nextCount;
         selected = juce::jlimit(0, bandCount - 1, selected);
         attachments.clear();
         // 动态模式连 Type 一起附着：快照缓存靠附着回调失效，没有它
@@ -90,12 +98,21 @@ public:
                 attachments.push_back(std::make_unique<juce::ParameterAttachment>(
                     *apvts.getParameter(mode == Mode::Dynamic ? bandId(b, suffixes[s])
                                                               : bandId(b, nullptr)),
-                    [this](float) { snapshotDirty_ = true; repaint(); }, nullptr));
-                attachments.back()->sendInitialUpdate();
+                    [this](float) { snapshotDirty_ = true; response.clear(); repaint(); }, nullptr));
             }
         }
         snapshotDirty_ = true;
+        response.clear();
         repaint();
+    }
+
+    void setSelectedBand(int index)
+    {
+        if (index >= 0 && index < bandCount && selected != index)
+        {
+            selected = index;
+            repaint();
+        }
     }
 
     // 动态模式下用户选中节点时触发；编辑器把分频段详情行重新绑定到
@@ -197,15 +214,14 @@ private:
         auto* p = rp(id);
         return p != nullptr ? p->convertFrom0to1(p->getValue()) : 0.0f;
     }
-    void setParam(const juce::String& id, float v)
+    void nudge(const juce::String& id, float value)
     {
         if (auto* p = rp(id))
-            p->setValueNotifyingHost(p->convertTo0to1(v));
-    }
-    void gesture(const juce::String& id, bool begin)
-    {
-        if (auto* p = rp(id))
-            begin ? p->beginChangeGesture() : p->endChangeGesture();
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(value));
+            p->endChangeGesture();
+        }
     }
 
     // 每次绘制 / 拖动命中测试时用。参数值只在附着回调里变，所以快照
@@ -223,10 +239,11 @@ private:
                     ? juce::jlimit(minFreq, maxFreq, paramValue(bandId(b, "Freq")))
                     : (double) freqTable(bandCount)[b];
                 band.g = juce::jlimit(-maxDb, maxDb, paramValue(gainId(b)));
-                band.q = juce::jlimit(0.3, 16.0, (double) paramValue(bandId(b, "Q")));
-                if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(
-                        apvts.getParameter(bandId(b, "Type"))))
-                    band.type = p->getIndex();
+                if (isDynamic())
+                {
+                    band.q = paramValue(bandId(b, "Q"));
+                    band.type = juce::roundToInt(paramValue(bandId(b, "Type")));
+                }
             }
             snapshotDirty_ = false;
         }
@@ -282,7 +299,7 @@ private:
             const float dx = pos.x - xOf(bs[(size_t) b].f);
             const float dy = pos.y - yOf(bs[(size_t) b].g);
             const float d = mode == Mode::Graphic ? dx * dx : dx * dx + dy * dy;
-            if (d < bestD)
+            if (d < bestD || (b == selected && d == bestD && best >= 0))
             {
                 bestD = d;
                 best = b;
@@ -293,53 +310,69 @@ private:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (!e.mods.isLeftButtonDown())
+            return;
         dragBand = pick(e.position);
         if (dragBand < 0)
             return;
         // 两种模式都保留选中态：键盘微调也依赖它。
         if (selected != dragBand)
         {
-            selected = dragBand;
-            if (mode == Mode::Dynamic && onSelect)
+            setSelectedBand(dragBand);
+            if (onSelect)
                 onSelect(selected);
         }
         hover = dragBand;
-        qAtDragStart = paramValue(bandId(dragBand, "Q"));
-        yAtDragStart = e.position.y;
-        gesture(gainId(dragBand), true);
-        if (mode == Mode::Dynamic)
-            gesture(bandId(dragBand, "Freq"), true);
+        dragQ = isDynamic() && e.mods.isAltDown();
+        const auto& band = snapshot()[(size_t) dragBand];
+        qAtDragStart = (float) band.q;
+        dragOrigin = { xOf(band.f), yOf(band.g) };
         grabKeyboardFocus();
         repaint();
     }
 
-    void mouseDrag(const juce::MouseEvent& e) override
+    // 选段本身不写自动化。首次拖动时只开启实际参与的参数手势。
+    void dragValue(juce::RangedAudioParameter*& target, const juce::String& id, float value)
     {
-        if (dragBand < 0)
-            return;
-        // Alt + 纵向拖动改的是 Q 值而不是增益。
-        if (mode == Mode::Dynamic && e.mods.isAltDown())
+        if (target == nullptr)
         {
-            setParam(bandId(dragBand, "Q"),
-                (float) juce::jlimit(0.3, 16.0,
-                    qAtDragStart * std::exp(-(e.position.y - yAtDragStart) / 150.0)));
-            return;
+            target = rp(id);
+            target->beginChangeGesture();
         }
-        setParam(gainId(dragBand), juce::jlimit(-maxDb, maxDb, dbOf(e.position.y)));
-        if (mode == Mode::Dynamic)
-            setParam(bandId(dragBand, "Freq"),
-                juce::jlimit(minFreq, maxFreq, (float) freqOf(e.position.x)));
+        target->setValueNotifyingHost(target->convertTo0to1(value));
     }
 
-    void mouseUp(const juce::MouseEvent&) override
+    void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (dragBand >= 0)
+        if (dragBand < 0 || !e.mouseWasDraggedSinceMouseDown())
+            return;
+        const auto delta = e.position - e.getMouseDownPosition().toFloat();
+        if (dragQ)
         {
-            gesture(gainId(dragBand), false);
-            if (mode == Mode::Dynamic)
-                gesture(bandId(dragBand, "Freq"), false);
+            dragValue(verticalDrag, bandId(dragBand, "Q"), qAtDragStart * std::exp(-delta.y / 150.0f));
+            return;
         }
+        if (verticalDrag != nullptr || delta.y != 0)
+            dragValue(verticalDrag, gainId(dragBand), dbOf(dragOrigin.y + delta.y));
+        if (isDynamic() && (horizontalDrag != nullptr || delta.x != 0))
+            dragValue(horizontalDrag, bandId(dragBand, "Freq"), (float) freqOf(dragOrigin.x + delta.x));
+    }
+
+    void finishDrag()
+    {
+        if (verticalDrag != nullptr)
+            verticalDrag->endChangeGesture();
+        if (horizontalDrag != nullptr)
+            horizontalDrag->endChangeGesture();
+        verticalDrag = horizontalDrag = nullptr;
         dragBand = -1;
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        finishDrag();
+        hover = getLocalBounds().toFloat().contains(e.position) ? pick(e.position) : -1;
+        repaint();
     }
 
     void mouseMove(const juce::MouseEvent& e) override
@@ -348,8 +381,8 @@ private:
         if (h != hover)
         {
             hover = h;
-            setMouseCursor(h >= 0 ? juce::MouseCursor::PointingHandCursor
-                                  : juce::MouseCursor::NormalCursor);
+            setMouseCursor(h < 0 ? juce::MouseCursor::NormalCursor
+                : isDynamic() ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::UpDownResizeCursor);
             repaint();
         }
     }
@@ -366,49 +399,45 @@ private:
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
         const int b = pick(e.position);
-        if (b < 0)
+        if (b < 0 || e.mods.isPopupMenu())
             return;
         if (auto* p = rp(gainId(b)))
-            p->setValueNotifyingHost(p->getDefaultValue()); // 回到 0 dB
+            nudge(gainId(b), p->convertFrom0to1(p->getDefaultValue()));
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        const int b = dragBand >= 0 ? dragBand : pick(e.position);
-        // 图形模式的命中是整条 x 列,几乎盖满整个图,普通滚轮必须放行给
-        // Viewport 滚动,按住 Ctrl/Alt 才调增益;动态模式手柄是小圆点,
-        // 不在节点上时同样放行。
-        if (b < 0 || wheel.deltaY == 0
-            || (mode == Mode::Graphic && !e.mods.isCtrlDown() && !e.mods.isAltDown()))
+        if (dragBand >= 0)
+            return;
+        const int b = pick(e.position);
+        if (b < 0 || wheel.deltaY == 0 || !(e.mods.isCtrlDown() || e.mods.isAltDown()))
         {
             Component::mouseWheelMove(e, wheel); // 冒泡给 Viewport 滚动
             return;
         }
-        // Ctrl/Alt + 滚轮:动态模式调 Q,图形模式调增益;
-        // 动态模式普通滚轮调增益。
-        if (mode == Mode::Dynamic && (e.mods.isCtrlDown() || e.mods.isAltDown()))
+        if (b != selected)
+        {
+            setSelectedBand(b);
+            if (onSelect)
+                onSelect(b);
+        }
+        if (isDynamic())
         {
             const auto qid = bandId(b, "Q");
-            const float q = (float) juce::jlimit(0.3, 16.0,
-                paramValue(qid) * (wheel.deltaY > 0 ? 1.122 : 1.0 / 1.122));
-            gesture(qid, true);
-            setParam(qid, q);
-            gesture(qid, false);
+            nudge(qid, paramValue(qid) * (wheel.deltaY > 0 ? 1.122f : 1.0f / 1.122f));
             return;
         }
         const auto id = gainId(b);
         const float g = juce::jlimit(-maxDb, maxDb,
             paramValue(id) + (wheel.deltaY > 0 ? 0.5f : -0.5f));
-        gesture(id, true);
-        setParam(id, g);
-        gesture(id, false);
+        nudge(id, g);
     }
 
     // 方向键微调选中频段。图形模式：左/右在频段间移动，上/下调增益。
     // 动态模式：左/右改频率，alt+左/右调 Q。Shift 把步长乘 4。
     bool keyPressed(const juce::KeyPress& k) override
     {
-        if (bandCount == 0)
+        if (bandCount == 0 || dragBand >= 0)
             return false;
         const int code = k.getKeyCode();
         const auto mods = k.getModifiers();
@@ -420,36 +449,21 @@ private:
             return false;
 
         const float coarse = mods.isShiftDown() ? 4.0f : 1.0f;
-        const auto nudge = [&](const juce::String& id, float v) {
-            gesture(id, true);
-            setParam(id, v);
-            gesture(id, false);
-        };
-
-        if (mode == Mode::Graphic)
-        {
-            if (left || right)
-            {
-                selected = juce::jlimit(0, bandCount - 1, selected + (right ? 1 : -1));
-                repaint();
-                return true;
-            }
-            nudge(gainId(selected), juce::jlimit(-maxDb, maxDb,
-                paramValue(gainId(selected)) + (up ? 0.25f : -0.25f) * coarse));
-            repaint();
-            return true;
-        }
-
         if (up || down)
         {
             nudge(gainId(selected), juce::jlimit(-maxDb, maxDb,
                 paramValue(gainId(selected)) + (up ? 0.25f : -0.25f) * coarse));
         }
+        else if (!isDynamic())
+        {
+            setSelectedBand(selected + (right ? 1 : -1));
+            if (onSelect)
+                onSelect(selected);
+        }
         else if (mods.isAltDown())
         {
-            nudge(bandId(selected, "Q"), (float) juce::jlimit(0.3, 16.0,
-                paramValue(bandId(selected, "Q"))
-                    * (right ? 1.122 * coarse : 1.0 / (1.122 * coarse))));
+            const auto qid = bandId(selected, "Q");
+            nudge(qid, paramValue(qid) * std::pow(1.122f, right ? coarse : -coarse));
         }
         else
         {
@@ -463,6 +477,10 @@ private:
     }
 
     // --- 绘制 --------------------------------------------------------------
+
+    void resized() override { response.clear(); }
+    void focusGained(FocusChangeType) override { repaint(); }
+    void focusLost(FocusChangeType) override { repaint(); }
 
     void paint(juce::Graphics& g) override
     {
@@ -527,22 +545,26 @@ private:
         }
 
         // 频响曲线 + 曲线下方的柔和填充
-        auto path = curvePath(bs);
-        juce::Path fill = path;
-        fill.lineTo(p.getRight(), p.getCentreY());
-        fill.lineTo(p.getX(), p.getCentreY());
-        fill.closeSubPath();
+        // 实时频谱和动态增益每帧变化，目标响应只随参数、采样率和尺寸变化。
+        if (response.isEmpty())
+        {
+            response = curvePath(bs);
+            responseFill = response;
+            responseFill.lineTo(p.getRight(), p.getCentreY());
+            responseFill.lineTo(p.getX(), p.getCentreY());
+            responseFill.closeSubPath();
+        }
         g.setColour(c(mint).withAlpha(0.10f));
-        g.fillPath(fill);
+        g.fillPath(responseFill);
         g.setColour(c(mint));
-        g.strokePath(path, juce::PathStrokeType(2.0f));
+        g.strokePath(response, juce::PathStrokeType(2.0f));
 
         // 频段手柄
         for (int b = 0; b < bandCount; ++b)
         {
             const float x = xOf(bs[(size_t) b].f), y = yOf(bs[(size_t) b].g);
             const bool active = b == dragBand || b == hover
-                || (mode == Mode::Dynamic && b == selected);
+                || (b == selected && (isDynamic() || hasKeyboardFocus(false)));
             g.setColour(active ? c(cream) : c(scope));
             g.fillEllipse(x - 5.5f, y - 5.5f, 11.0f, 11.0f);
             g.setColour(c(active ? panel : mint));
@@ -567,16 +589,17 @@ private:
         // 活动频段的读数
         const int rb = dragBand >= 0 ? dragBand
             : hover >= 0             ? hover
-                                     : (mode == Mode::Dynamic ? selected : -1);
+                                     : (isDynamic() || hasKeyboardFocus(false) ? selected : -1);
         if (rb >= 0)
         {
             const auto& band = bs[(size_t) rb];
             auto readout = freqText((float) band.f) + "  " + (band.g >= 0 ? "+" : "")
-                + juce::String(band.g, 1) + " dB";
-            if (mode == Mode::Dynamic)
-                readout = juce::String(rb + 1) + ": " + readout;
+                + juce::String(band.g, 2) + " dB";
+            if (isDynamic())
+                readout = juce::String(rb + 1) + "   " + readout + "   Q " + juce::String(band.q, 2);
             g.setColour(c(panel));
-            g.drawText(readout, juce::Rectangle<float>(p.getX(), p.getY() + 2.0f,
+            const float readoutY = band.g > 8.0 ? p.getBottom() - 16.0f : p.getY() + 2.0f;
+            g.drawText(readout, juce::Rectangle<float>(p.getX(), readoutY,
                 p.getWidth() - 4.0f, 14.0f), juce::Justification::centredRight);
         }
     }
@@ -678,7 +701,12 @@ private:
     Mode mode;
     juce::String prefix;
     int bandCount = 0, selected = 0, hover = -1, dragBand = -1;
-    float qAtDragStart = 1.0f, yAtDragStart = 0.0f;
+    juce::RangedAudioParameter* verticalDrag = nullptr;
+    juce::RangedAudioParameter* horizontalDrag = nullptr;
+    juce::Point<float> dragOrigin;
+    bool dragQ = false;
+    float qAtDragStart = 1.0f;
+    juce::Path response, responseFill;
     const float* spectrumDb = nullptr; // 编辑器持有，kSpectrumPoints 个元素
     const float* liveGainDb = nullptr; // 编辑器持有，每个动态 EQ 频段一个
     std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;

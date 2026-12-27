@@ -32,6 +32,8 @@ public:
 class WheelCombo : public juce::ComboBox
 {
 public:
+    WheelCombo() { setScrollWheelEnabled(true); }
+
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         if (e.mods.isCtrlDown() || e.mods.isAltDown())
@@ -60,6 +62,7 @@ private:
     struct ParamRow
     {
         juce::String paramId;
+        juce::String bandSuffix;
         // 分组的 "*Enable" 开关：放在分组标题栏里而不是带标签的行上
         // （开关本身就是启用控件）。
         bool isEnable = false;
@@ -70,6 +73,9 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAttachment;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> buttonAttachment;
+
+        void setVisible(bool visible);
+        void place(juce::Rectangle<int> bounds, int labelWidth);
     };
 
     struct ParamGroup
@@ -79,6 +85,9 @@ private:
         v4h::FoldButton fold;
         int labelWidth = 140;
         std::vector<std::unique_ptr<ParamRow>> rows;
+        // 频段按钮只改变编辑目标，不写入宿主参数。
+        std::vector<std::unique_ptr<juce::TextButton>> bandButtons;
+        int bandCount = 0, selectedBand = 0;
         // 文件加载行（卷积器 / DDC 分组才有）。
         v4h::FilePad filePad;
         juce::String fileKind; // 存路径的 APVTS 状态属性
@@ -101,15 +110,15 @@ private:
     // 创建分组及其参数行；返回指针以便调用者往上面挂额外的东西
     // （曲线编辑器、文件行）。参数表里第一个 "*Enable" 是分组开关，
     // 进标题栏；后续的 "*Enable" 保持普通行。
-    ParamGroup* addGroup(const juce::String& groupId, std::vector<juce::String> paramIds);
-    // 把一行的控件和附着（重新）绑定到一个参数。addGroup 和
-    // selectDeBand/selectMbcBand 都用它——后者把详情行重新指向
-    // 条/曲线选中的频段。
+    ParamGroup* addGroup(int page, const juce::String& groupId, const std::vector<juce::String>& paramIds);
+    void revealGroup(const ParamGroup&);
+    int layoutGroup(ParamGroup&, int width);
+    int layoutCompressor(ParamGroup&, int width, int top);
+    // 把一行的控件和附着（重新）绑定到一个参数。
     void bindRow(ParamRow& row, const juce::String& id, const juce::String& languageCode,
-        juce::Component& parent, bool titleEnable = true);
-    // 把动态 EQ / MBC 的详情行指向频段下标 `band`（从 0 起）。
-    void selectDeBand(int band);
-    void selectMbcBand(int band);
+        juce::Component& parent);
+    void addBandSelector(ParamGroup&, int maxBands);
+    void selectBand(ParamGroup&, int band);
     // 同步 EQ 节点、多段压缩器分频点和选中的频段。
     void updateBands();
     void fillCombo(juce::ComboBox& combo, const juce::String& paramId,
@@ -139,9 +148,6 @@ private:
     ViPER4HostAudioProcessor& processor_;
     v4h::ViperLookAndFeel lookAndFeel_;
     std::vector<std::unique_ptr<ParamGroup>> groups_;
-    // DynEQ / MBC 详情行，按绑定顺序排列——每个后缀一行。
-    std::vector<ParamRow*> deBandRows_, mbcBandRows_;
-    int selectedDeBand_ = 0, selectedMbcBand_ = 0;
     // 监听 eqBandCount / deBandCount / mbcBandCount。
     std::vector<std::unique_ptr<juce::ParameterAttachment>> bandCountAttachments_;
     std::unique_ptr<juce::Drawable> mascot_;
