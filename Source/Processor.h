@@ -39,6 +39,7 @@ public:
     static constexpr int latency = 256;
     State state { *this, nullptr, "Sakura", makeLayout() };
     std::array<std::atomic<float>, 2> peaks {};
+    std::atomic<int> language { 0 }; // Editor preference, outside the automation parameter list.
     std::atomic<int> currentRate { 0 };
     static bool supportsRate(int rate) { return rate >= 44100 && rate <= 192000; }
 

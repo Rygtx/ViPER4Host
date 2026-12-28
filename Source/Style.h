@@ -1,4 +1,5 @@
 #pragma once
+#include "Language.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace sakura::style
@@ -14,7 +15,11 @@ inline Colour wash(Colour c, float amount = 0.12f) { return white.interpolatedWi
 inline Font font(float height, bool bold = false)
 {
     #if JUCE_WINDOWS
-    return Font(FontOptions("Microsoft YaHei UI", height, bold ? Font::bold : Font::plain));
+    static const auto faces = Font::findAllTypefaceNames();
+    static const String face = faces.contains("Noto Sans SC") ? "Noto Sans SC"
+                               : faces.contains("Microsoft YaHei UI") ? "Microsoft YaHei UI"
+                               : Font::getDefaultSansSerifFontName();
+    return Font(FontOptions(face, height * 1.08f, bold ? Font::bold : Font::plain));
     #else
     return Font(FontOptions(height, bold ? Font::bold : Font::plain));
     #endif
@@ -125,6 +130,7 @@ inline void icon(Graphics& g, Icon id, Box area, Colour c)
 
 struct Look final : LookAndFeel_V4
 {
+    int language = 0;
     Look()
     {
         setColour(PopupMenu::backgroundColourId, white);
@@ -141,18 +147,41 @@ struct Look final : LookAndFeel_V4
     Font getPopupMenuFont() override { return font(16); }
     void positionComboBoxText(ComboBox& box, Label& l) override
     {
-        l.setBounds(4,0,box.getWidth()-29,box.getHeight());
+        l.setBounds(36,0,box.getWidth()-68,box.getHeight());
         l.setFont(getComboBoxFont(box));
         l.setJustificationType(Justification::centred);
     }
     void drawComboBox(Graphics& g, int w, int h, bool over, int, int, int, int, ComboBox& box) override
     {
-        if (over || box.isMouseOver(true))
+        const bool hot = over || box.isMouseOver(true) || box.isPopupActive();
+        auto b = box.getLocalBounds().toFloat().reduced(1.5f);
+        plate(g,b,15,hot ? wash(pink,0.09f) : wash(purple,0.045f),hot ? pink : wash(purple,0.34f),1);
+        auto y = 0.5f*h;
+        g.setColour(purple);
+        g.drawEllipse(14,y-9,18,18,1.6f);
+        g.drawEllipse(19,y-9,8,18,1.4f);
+        g.drawLine(14,y,32,y,1.5f);
+        icon(g, down, { (float)w-30,y-8,16,16 }, purple);
+    }
+    void drawPopupMenuBackground(Graphics& g,int w,int h) override
+    {
+        g.fillAll(white);
+        g.setColour(rim);
+        g.drawRect(0,0,w,h);
+    }
+    void drawPopupMenuItem(Graphics& g,const Rectangle<int>& area,bool separator,bool active,
+                           bool highlight,bool ticked,bool,const String& name,const String&,
+                           const Drawable*,const Colour*) override
+    {
+        auto b = area.toFloat().reduced(4,1);
+        if (separator) { g.setColour(rim); g.fillRect(b.withHeight(1)); return; }
+        if (highlight || ticked)
         {
-            g.setColour(wash(pink,0.07f));
-            g.fillRoundedRectangle(box.getLocalBounds().toFloat(), 10);
+            g.setColour(wash(highlight ? pink : purple,0.12f));
+            g.fillRoundedRectangle(b,9);
         }
-        icon(g, down, { (float)w-25, h*0.5f-8, 16,16 }, muted);
+        if (ticked) flower(g,b.getX()+16,b.getCentreY(),8,pink);
+        label(g,name,b.withTrimmedLeft(33),16,active ? ink : muted,ticked,Justification::centredLeft);
     }
     void drawRotarySlider(Graphics& g, int x, int y, int w, int h, float pos,
                           float start, float end, Slider& s) override
@@ -199,7 +228,11 @@ struct Look final : LookAndFeel_V4
             const float zero = y + 0.5f*h;
             g.fillRoundedRectangle(cx-3,std::min(zero,cy),6,std::abs(zero-cy),3);
         }
-        else g.fillRoundedRectangle((float)x,cy-3,cx-x,6,3);
+        else
+        {
+            const float from = s.getComponentID() == "pan" ? x+w*0.5f : (float)x;
+            g.fillRoundedRectangle(std::min(from,cx),cy-3,std::abs(cx-from),6,3);
+        }
         const auto thumb = Box(vertical ? 26.0f : 17.0f,17).withCentre({cx,cy});
         plate(g,thumb,8,white,c,2);
         g.setColour(c);
@@ -207,4 +240,15 @@ struct Look final : LookAndFeel_V4
         else g.fillEllipse(cx-4,cy-4,8,8);
     }
 };
+
+inline int localeOf(const Component& c)
+{
+    if (auto* look = dynamic_cast<Look*>(&c.getLookAndFeel())) return look->language;
+    return 0;
+}
+
+inline String tr(const Component& c,const String& text)
+{
+    return translate(localeOf(c),text);
+}
 }

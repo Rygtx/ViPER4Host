@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ViPER4Host VERSION 1.0.0 LANGUAGES C CXX)
+project(ViPER4Host VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,14 +40,13 @@ string(REPLACE "char keyName[];" "char keyName[kVstMaxNameLen];" fst_header "${f
 string(REPLACE "t_fstSpeakerProperties speakers[];" "t_fstSpeakerProperties speakers[8];" fst_header "${fst_header}")
 file(GENERATE OUTPUT "${fst_root}/pluginterfaces/vst2.x/fst.h" CONTENT "${fst_header}")
 juce_set_vst2_sdk_path("${fst_root}")
-juce_add_binary_data(SakuraArt SOURCES Assets/Sakura.svg)
 
 juce_add_plugin(ViPER4Host
     COMPANY_NAME "ViPER4Host"
     BUNDLE_ID "com.viper4host.sakura"
     PLUGIN_MANUFACTURER_CODE VpHs
     PLUGIN_CODE SkRa
-    ICON_BIG Assets/Sakura.svg
+    ICON_BIG Assets/Flower.svg
     ICON_SMALL Assets/Flower.svg
     FORMATS Standalone VST VST3
     PRODUCT_NAME "ViPER4Host Sakura"
@@ -59,7 +58,7 @@ target_sources(ViPER4Host PRIVATE
 target_compile_definitions(ViPER4Host PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(ViPER4Host PRIVATE
-    ViPERDSP SakuraArt juce::juce_audio_utils
+    ViPERDSP juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags)
 
 if(WIN32)

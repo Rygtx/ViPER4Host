@@ -61,6 +61,11 @@ float tone(Processor& fx, int hz)
     return peak;
 }
 
+void defaults(State& state)
+{
+    for (int i=0;i<numKeys;++i) setValue(state,(Key)i,defs[i].initial);
+}
+
 void audioTests(Processor& fx)
 {
     check(fx.getParameters().size() == numKeys, "Parameter count");
@@ -87,20 +92,14 @@ void audioTests(Processor& fx)
         setValue(fx.state,mix,50);
         fx.reset();
         impulse(fx,2,false,hz < 44100 ? 0.25f : 0.125f*(1.0f+Decibels::decibelsToGain(-6.0f)));
-        applyPreset(fx.state,0);
+        defaults(fx.state);
         if (hz >= 44100)
         {
-            for (int i = 0; i < (int)presets().size(); ++i)
-            {
-                applyPreset(fx.state,i);
-                check(matchingPreset(fx.readValues())==i, "Preset mismatch " + String(i));
-                fx.reset();
-                const auto peak = tone(fx,hz);
-                check(peak > 0.001f, "Silent preset " + String(i));
-                if (i == 3) check(peak > 0.21f, "Bass preset did not boost lows");
-            }
+            setValue(fx.state,bassOn,1);
+            fx.reset();
+            check(tone(fx,hz)>0.21f,"Bass boost failed");
         }
-        applyPreset(fx.state,0);
+        defaults(fx.state);
         fx.releaseResources();
         std::cout << hz << " Hz passed" << std::endl;
     }
@@ -109,7 +108,7 @@ void audioTests(Processor& fx)
     for (int i = 0; i < numKeys; ++i)
     {
         if (defs[i].kind != Definition::toggle || i == bypass) continue;
-        applyPreset(fx.state,0);
+        defaults(fx.state);
         setValue(fx.state,(Key)i,1);
         fx.reset();
         float peak = tone(fx,48000);
@@ -125,14 +124,14 @@ void audioTests(Processor& fx)
     const auto extreme = fx.readValues();
     MemoryBlock saved;
     fx.getStateInformation(saved);
-    applyPreset(fx.state,0);
+    defaults(fx.state);
     fx.setStateInformation(saved.getData(),(int)saved.getSize());
     check(fx.readValues() == extreme, "State mismatch");
     fx.setStateInformation("bad",3);
     check(fx.readValues() == extreme, "Invalid state changed parameters");
     tone(fx,48000);
 
-    applyPreset(fx.state,0);
+    defaults(fx.state);
     fx.reset();
     AudioBuffer<float> buf(2,1024);
     buf.clear();
@@ -164,15 +163,37 @@ void snapshot(Component& editor, const String& filename)
 
 void editorTests(Processor& fx, bool screenshots)
 {
-    applyPreset(fx.state,0);
+    defaults(fx.state);
     fx.reset();
     if (screenshots) tone(fx,48000);
     std::unique_ptr<AudioProcessorEditor> editor(fx.createEditorIfNeeded());
     check(editor != nullptr, "Editor creation");
-    auto* preset = dynamic_cast<ComboBox*>(find(*editor,"presets"));
-    check(preset != nullptr, "Preset control missing");
-    preset->setSelectedId(2,sendNotificationSync);
-    check(matchingPreset(fx.readValues()) == 1, "UI preset selection");
+    auto* langs = dynamic_cast<ComboBox*>(find(*editor,"language"));
+    check(langs && langs->getNumItems()==3,"Missing languages");
+    const auto before = fx.readValues();
+    for (int i : {2,3,1})
+    {
+        langs->setSelectedId(i,sendNotificationSync);
+        check(fx.language.load()==i-1 && before==fx.readValues(),"Language changed audio state");
+        if (screenshots) snapshot(*editor,"lang"+String(i)+".png");
+    }
+    MemoryBlock uiState;
+    fx.language.store(2);
+    fx.getStateInformation(uiState);
+    fx.language.store(0);
+    fx.setStateInformation(uiState.getData(), (int)uiState.getSize());
+    check(fx.language.load()==2 && before==fx.readValues(), "Language state restore");
+    fx.language.store(0);
+    auto* order = dynamic_cast<Button*>(find(*editor,"psyOrder3"));
+    check(order && order->onClick,"No order selector");
+    order->onClick();
+    check(fx.readValues()[psyOrder]==5,"Incorrect order mapping");
+    auto* typed = dynamic_cast<Label*>(find(*editor,"bassFreqValue"));
+    check(typed != nullptr,"No numeric input");
+    typed->setText("87",sendNotificationSync);
+    check(fx.readValues()[bassFreq]==87,"Typed value lost");
+    setValue(fx.state,bassOn,1);
+    setValue(fx.state,clarityOn,1);
     auto* frequency = find(*editor,"bassFreq");
     auto* sub = dynamic_cast<Button*>(find(*editor,"bassMode1"));
     check(frequency && sub && sub->onClick, "Bass mode controls");

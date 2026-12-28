@@ -259,13 +259,21 @@ juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this)
 
 void Processor::getStateInformation(juce::MemoryBlock& data)
 {
-    if (auto xml = state.copyState().createXml()) copyXmlToBinary(*xml, data);
+    if (auto xml = state.copyState().createXml())
+    {
+        xml->setAttribute("editorLanguage", language.load());
+        copyXmlToBinary(*xml, data);
+    }
 }
 
 void Processor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size); xml && xml->hasTagName(state.state.getType()))
+    {
+        language.store(juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0)));
+        xml->removeAttribute("editorLanguage");
         state.replaceState(juce::ValueTree::fromXml(*xml));
+    }
 }
 }
 

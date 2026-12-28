@@ -29,16 +29,7 @@ struct Definition
 
 using State = juce::AudioProcessorValueTreeState;
 using Values = std::array<float, numKeys>;
-struct Preset
-{
-    juce::String name;
-    Values values;
-};
-
 extern const std::array<Definition, numKeys> defs;
-const std::vector<Preset>& presets();
 State::ParameterLayout makeLayout();
 void setValue(State&, Key, float);
-void applyPreset(State&, int index);
-int matchingPreset(const Values&);
 }

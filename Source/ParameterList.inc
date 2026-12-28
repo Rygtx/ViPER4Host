@@ -48,7 +48,7 @@ KNOB(lowWidth, "Low Width", "低频", 0, 200, 1, 85, "%")
 KNOB(midWidth, "Mid Width", "中频", 0, 200, 1, 110, "%")
 KNOB(highWidth, "High Width", "高频", 0, 200, 1, 125, "%")
 SWITCH(cureOn, "Cure Crossfeed", "耳机串音")
-CHOICE(curePreset, "Cure Preset", "预设", "650 / 95|700 / 60|700 / 45", 1)
+CHOICE(curePreset, "Cure Crossfeed Mode", "串音模式", "650 / 95|700 / 60|700 / 45", 1)
 
 SWITCH(eqOn, "Graphic EQ", "十段均衡器")
 KNOB(eq31, "EQ 31 Hz", "31", -12, 12, 0.1f, 0, " dB")
