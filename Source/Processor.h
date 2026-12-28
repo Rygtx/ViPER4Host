@@ -1,0 +1,58 @@
+#pragma once
+#include "Parameters.h"
+
+class ViPER;
+
+namespace sakura
+{
+class Processor final : public juce::AudioProcessor
+{
+public:
+    Processor();
+    ~Processor() override;
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 8.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Sakura"; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    bool isBusesLayoutSupported(const BusesLayout&) const override;
+    void prepareToPlay(double, int) override;
+    void releaseResources() override;
+    void reset() override;
+    using AudioProcessor::processBlock;
+    using AudioProcessor::processBlockBypassed;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorParameter* getBypassParameter() const override;
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override;
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+    Values readValues() const noexcept;
+    static constexpr int latency = 256;
+    State state { *this, nullptr, "Sakura", makeLayout() };
+    std::array<std::atomic<float>, 2> peaks {};
+    std::atomic<int> currentRate { 0 };
+    static bool supportsRate(int rate) { return rate >= 44100 && rate <= 192000; }
+
+private:
+    static constexpr int block = 256;
+    void render(juce::AudioBuffer<float>&, bool);
+    void configure(const Values&);
+    std::array<std::atomic<float>*, numKeys> raw {};
+    std::unique_ptr<ViPER> engine;
+    std::vector<float> frames;
+    std::array<std::array<float, latency>, 2> dry {};
+    int writeIndex = 0;
+    juce::SmoothedValue<float> wetMix;
+    juce::SmoothedValue<float> trim;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
+};
+}
