@@ -1,7 +1,7 @@
 #pragma once
 #include "Processor.h"
 
-namespace sakura
+namespace viperhost
 {
 class Editor final : public juce::AudioProcessorEditor
 {

@@ -11,7 +11,7 @@ int main(int argc, char** argv)
 try
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    check(argc == 3, "usage: SakuraHost <VST|VST3> <file>");
+    check(argc == 3, "usage: ViPER4HostTestHost <VST|VST3> <file>");
     juce::AudioPluginFormatManager manager;
     juce::addDefaultFormatsToManager(manager);
     juce::OwnedArray<juce::PluginDescription> plugins;
@@ -25,9 +25,23 @@ try
     check(instance != nullptr, "Create failed " + error);
     auto& fx = *instance;
     fx.prepareToPlay(48000.0, 512);
+    check(fx.getName()=="ViPER4Host","Unexpected plug-in name " + fx.getName());
     std::cout << fx.getName() << ", " << fx.getParameters().size() << " parameters, "
               << fx.getLatencySamples() << " samples latency" << std::endl;
     check(fx.getLatencySamples() == 256, "Unexpected latency");
+    constexpr int parameterCount = 0
+        #define KNOB(...) +1
+        #define CHOICE(...) +1
+        #define SWITCH(...) +1
+        #include "../Source/ParameterList.inc"
+        #undef SWITCH
+        #undef CHOICE
+        #undef KNOB
+        ;
+    check(fx.getParameters().size() == parameterCount,"Unexpected parameter count");
+    // VST2 does not expose reliable parameter defaults. Capture a fresh instance.
+    std::vector<float> initial;
+    for (auto* p : fx.getParameters()) initial.push_back(p->getValue());
     check(fx.getTotalNumInputChannels() == 2 && fx.getTotalNumOutputChannels() == 2, "Bus mismatch");
     juce::AudioBuffer<float> buf(2, 512);
     juce::MidiBuffer midi;
@@ -36,10 +50,20 @@ try
     fx.processBlock(buf, midi);
     check(std::abs(buf.getSample(0, 256) - 0.125f) < 1.0e-5f, "Impulse mismatch");
     check(buf.getMagnitude(1, 0, 512) < 1.0e-6f, "Crosstalk");
-    juce::AudioProcessorParameter* bass = nullptr;
+    juce::AudioProcessorParameter *bass = nullptr, *order = nullptr;
     for (auto* p : fx.getParameters())
+    {
         if (p->getName(64) == "ViPER Bass") bass = p;
+        if (p->getName(64) == "Harmonic Order") order = p;
+    }
     check(bass != nullptr, "Bass switch missing");
+    check(order != nullptr,"Harmonic order missing");
+    if (juce::String(argv[1]) == "VST3")
+    {
+        check(order->isDiscrete() && order->getNumSteps()==4,"Host did not receive four harmonic orders");
+        for (int i=0; i<4; ++i)
+            check(order->getText(i/3.0f,16) == juce::String(i+2),"Wrong harmonic order text");
+    }
     juce::MemoryBlock state;
     fx.getStateInformation(state);
     check(state.getSize() > 0, "No state");
@@ -52,8 +76,14 @@ try
         fx.processBlock(buf, midi);
     }
     check(buf.getMagnitude(0, 0, 512) > 0.12f, "Bass parameter did not change audio");
+    for (int i=0; i<parameterCount; ++i)
+        fx.getParameters()[i]->setValueNotifyingHost(initial[i] > 0.5f ? 0.0f : 1.0f);
     fx.setStateInformation(state.getData(), (int) state.getSize());
-    check(bass->getValue() < 0.5f, "State restore failed");
+    for (int i=0; i<parameterCount; ++i)
+    {
+        auto* p = fx.getParameters()[i];
+        check(std::abs(initial[i]-p->getValue()) < 1.0e-5f, "State restore failed for " + p->getName(64));
+    }
     check(fx.hasEditor(), "No editor");
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor(fx.createEditorIfNeeded());

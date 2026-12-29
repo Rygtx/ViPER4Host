@@ -1,10 +1,15 @@
 #include "Processor.h"
+#include "CompressionCards.h"
+#include "Spectrum.h"
+#include <viper/utils/MultiBiquad.h>
+#include <viper/utils/MinPhaseIIRCoeffs.h>
+#include <complex>
 #include <iostream>
 #include <stdexcept>
 
 namespace
 {
-using namespace sakura;
+using namespace viperhost;
 using namespace juce;
 
 void check(bool ok, const String& message)
@@ -132,6 +137,19 @@ void audioTests(Processor& fx)
     tone(fx,48000);
 
     defaults(fx.state);
+    auto xml = AudioProcessor::getXmlFromBinary(saved.getData(),(int)saved.getSize());
+    check(xml != nullptr, "Invalid saved state");
+    xml->setAttribute("editorLanguage",2);
+    const auto current = fx.readValues();
+    for (int version : {0,1})
+    {
+        if (version == 0) xml->removeAttribute("parameterVersion");
+        else xml->setAttribute("parameterVersion",version);
+        MemoryBlock unsupported;
+        AudioProcessor::copyXmlToBinary(*xml,unsupported);
+        fx.setStateInformation(unsupported.getData(),(int)unsupported.getSize());
+        check(fx.readValues() == current && fx.language.load() == 0, "Unsupported state changed settings");
+    }
     fx.reset();
     AudioBuffer<float> buf(2,1024);
     buf.clear();
@@ -140,6 +158,21 @@ void audioTests(Processor& fx)
     MidiBuffer midi;
     fx.processBlock(buf,midi);
     check(std::isfinite(buf.getSample(0,256)) && std::isfinite(buf.getSample(1,257)), "Non-finite samples");
+
+    for (int shape : {1, 2})
+        for (float db : {12.0f, -12.0f})
+        {
+            defaults(fx.state);
+            setValue(fx.state,dynamicEqOn,1);
+            setValue(fx.state,filterType,(float)shape);
+            setValue(fx.state,filterQ,8);
+            setValue(fx.state,filterGain,db);
+            setValue(fx.state,filterThreshold,-80);
+            fx.prepareToPlay(48000,512);
+            check(tone(fx,48000)>0.001f, "Silent dynamic shelf at Q=8, gain=" + String(db));
+            check(fx.readValues()[filterQ]==8, "Shelf changed the host Q value");
+        }
+    defaults(fx.state);
 }
 
 Component* find(Component& parent, const String& id)
@@ -161,13 +194,430 @@ void snapshot(Component& editor, const String& filename)
     check(PNGImageFormat().writeImageToStream(img,stream), "Could not encode PNG");
 }
 
+MouseEvent pointerAt(Component& c, Point<float> pos, int flags = ModifierKeys::leftButtonModifier)
+{
+    const auto now = Time::getCurrentTime();
+    return {Desktop::getInstance().getMainMouseSource(),pos,ModifierKeys(flags),1,0,0,0,0,&c,&c,now,pos,now,1,false};
+}
+
+struct GestureCount final : AudioProcessorParameter::Listener
+{
+    explicit GestureCount(AudioProcessorParameter& p) : parameter(p) { parameter.addListener(this); }
+    ~GestureCount() override { parameter.removeListener(this); }
+    void parameterValueChanged(int,float) override { if (starts != ends+1) unbracketed = true; }
+    void parameterGestureChanged(int,bool begin) override { if (begin) ++starts; else ++ends; }
+    bool complete(int n) const { return !unbracketed && starts == n && ends == n; }
+    AudioProcessorParameter& parameter;
+    int starts = 0, ends = 0;
+    bool unbracketed = false;
+};
+
+void bindingTests(Processor& fx, Component& editor)
+{
+    defaults(fx.state);
+    int toggles = 0, groups = 0, sliders = 0, steps = 0;
+    for (int i=0; i<numKeys; ++i)
+    {
+        const auto k = static_cast<Key>(i);
+        const auto& d = defs[k];
+        const String id(d.id);
+        auto& param = *fx.state.getParameter(id);
+        if (d.kind == Definition::knob)
+        {
+            const int last = roundToInt((d.max-d.min)/d.step);
+            for (int j=0; j<=last; ++j)
+            {
+                const float value = d.min + d.step*j;
+                const auto text = param.getText(param.convertTo0to1(value),32);
+                const auto typed = parseValue(k,text);
+                check(typed && std::abs(value-*typed)<0.0001f
+                      && std::abs(param.convertFrom0to1(param.getValueForText(text))-value)<0.0001f,
+                      "Value round trip " + id + " " + text);
+                ++steps;
+            }
+        }
+        auto* widget = find(editor,id);
+        const auto matches = [&](float value){ return std::abs(fx.readValues()[k]-value) < 0.0001f; };
+        if (d.kind == Definition::toggle)
+        {
+            ++toggles;
+            auto* button = dynamic_cast<Button*>(widget);
+            check(button && button->getClickingTogglesState(),"Missing switch " + id);
+            button->setToggleState(false,sendNotificationSync);
+            button->setToggleState(true,sendNotificationSync);
+            check(matches(1),"Switch write " + id);
+            param.setValueNotifyingHost(0);
+            check(!button->getToggleState(),"Switch automation " + id);
+        }
+        else if (d.kind == Definition::choice || k == psyOrder)
+        {
+            ++groups;
+            const int count = k == psyOrder ? 4 : StringArray::fromTokens(d.items,"|","").size();
+            check(param.isDiscrete() && param.getNumSteps() == count,"Host step count " + id);
+            for (int index=0; index<count; ++index)
+            {
+                const auto part = id + (k == psyOrder && index == 0 ? String() : String(index));
+                auto* item = dynamic_cast<Button*>(find(editor,part));
+                check(item && item->onClick && !item->getBounds().isEmpty(),"Missing option " + part);
+                item->onClick();
+                check(matches((float)index+d.min) && item->getToggleState(),"Select " + part);
+                param.setValueNotifyingHost(index == 0 ? 1.0f : 0.0f);
+                check(!item->getToggleState(),"Choice automation " + part);
+            }
+        }
+        else
+        {
+            ++sliders;
+            auto* slider = dynamic_cast<Slider*>(widget);
+            auto* field = dynamic_cast<Label*>(find(editor,id+"Value"));
+            check(slider && field && field->isEditableOnSingleClick() && slider->getWantsKeyboardFocus(),
+                  "Missing slider or editable value " + id);
+            const bool vertical = graphicGain(k) || (k>=lowWidth && k<=highWidth) || k==sideLow || k==sideHigh
+                || (k>=lowThreshold && k<=highThreshold) || k==lowMidThreshold || k==highMidThreshold || dynamicField(k,filterThreshold) || k==fetThreshold;
+            const bool horizontal = k==psyOriginal || k==mix || k==output || k==leftGain || k==rightGain || k==wet || k==reverbDry
+                || k==pan || dynamicField(k,filterFreq) || dynamicField(k,filterGain) || k==irCross || k==imageLow || k==imageHigh;
+            check(slider->isVertical()==vertical && slider->isHorizontal()==horizontal,"Slider type " + id);
+            check(slider->getBounds().getIntersection(field->getBounds()).isEmpty(),"Value overlaps slider " + id);
+            double previous = -1;
+            for (int j=0; j<=100; ++j)
+            {
+                const auto proportion = j*0.01;
+                const auto v = slider->proportionOfLengthToValue(proportion);
+                const auto back = slider->valueToProportionOfLength(v);
+                check(back>previous && std::abs(proportion-back)<1.0e-5,"Travel " + id);
+                previous = back;
+            }
+            param.setValueNotifyingHost(1);
+            check(std::abs(slider->getValue()-d.max)<0.0001,"Slider automation " + id);
+            field->setText(d.format(d.min),sendNotificationSync);
+            check(matches(d.min),"Type minimum " + id);
+            const auto shown = field->getText();
+            field->setText("1..2",sendNotificationSync);
+            check(matches(d.min) && field->getText()==shown,"Invalid input " + id);
+            {
+                GestureCount changes(param);
+                check(slider->keyPressed(KeyPress(KeyPress::upKey)) && matches(d.min+d.step),"Key step " + id);
+                slider->mouseWheelMove(pointerAt(*slider,{},ModifierKeys::shiftModifier),{0,1,false,false,false});
+                check(matches(d.min+2*d.step) && changes.complete(2),"Fine wheel gesture " + id);
+            }
+            slider->mouseDoubleClick(pointerAt(*slider,{}));
+            check(matches(d.initial),"Reset " + id);
+        }
+        setValue(fx.state,k,d.initial);
+    }
+    std::cout << toggles << " switches, " << groups << " segmented selectors and "
+              << sliders << " sliders passed bidirectional checks" << std::endl;
+    std::cout << steps << " numeric values passed text and host round trips" << std::endl;
+}
+
+void inputTests(Processor& fx, Component& editor)
+{
+    const auto type = [&](Key k, const String& text, float expected)
+    {
+        auto* label = dynamic_cast<Label*>(find(editor,String(defs[k].id)+"Value"));
+        label->showEditor();
+        auto* ed = label->getCurrentTextEditor();
+        check(ed != nullptr,"Cannot start editing " + String(defs[k].id));
+        ed->setText(text,false);
+        label->hideEditor(false);
+        check(std::abs(fx.readValues()[k]-expected) < 0.0001f,"Text entry " + text);
+    };
+    type(output,u8"−4,25 dB",-4.2f);
+    type(output,"19 dB",6);
+    type(pan,"L 37%",-37);
+    type(pan,"R 82",82);
+    type(pan,"L -37",82);
+    type(fetRatio,"4.2 : 1",4.2f);
+    type(fetRatio,"6:2",4.2f);
+    type(fetRatio,"8:1garbage",4.2f);
+    type(triRatio,u8"7：1",7);
+    type(filterFreq,"2,5 kHz",2500);
+    type(filterFreq,"1.234k",1234);
+    type(filterFreq,"2 ms",1234);
+    type(filterRelease,"0.145 s",145);
+    for (String off : {String(u8"关闭"),String("off"),String(u8"オフ")})
+    {
+        type(diffLP,"6.2k",6200);
+        type(diffLP,off,0);
+    }
+    auto& hostFreq = *fx.state.getParameter("filterFreq");
+    check(hostFreq.convertFrom0to1(hostFreq.getValueForText("1.234 kHz"))==1234,"Host frequency text");
+    check(hostFreq.getValueForText("bad") == hostFreq.getValue(),"Invalid host input changed value");
+    check(hostFreq.convertFrom0to1(0.5f)==1000,"Host frequency mapping changed");
+    defaults(fx.state);
+}
+
+void responseTests()
+{
+    for (double sampleRate : {44100.0,96000.0,192000.0})
+        for (int shape : {0,1,2})
+            for (float db : {-9.0f,6.0f})
+            {
+                const double q = 1.5;
+                ui::FilterResponse curve(shape,sampleRate,3000,db,q);
+                MultiBiquad filter;
+                const MultiBiquad::FilterType types[] { MultiBiquad::PEAK,MultiBiquad::LOW_SHELF,MultiBiquad::HIGH_SHELF };
+                for (double hz : {100.0,3000.0,12000.0,20000.0})
+                {
+                    filter.Reset();
+                    filter.RefreshFilter(types[shape],db,3000,(uint32_t)sampleRate,(float)q,false);
+                    std::complex<double> response {};
+                    for (int i=0; i<2048; ++i)
+                        response += filter.ProcessSample(i==0 ? 1 : 0)
+                                  * std::polar(1.0,-MathConstants<double>::twoPi*i*hz/sampleRate);
+                    check(std::abs(20*std::log10(std::abs(response))-curve.decibels(hz)) < 0.001,
+                          "Plot differs from ViPER filter " + String(shape) + " at " + String(hz));
+                }
+            }
+}
+
+void plotTests(Processor& fx, Component& editor)
+{
+    auto* plot = dynamic_cast<ui::FilterPlot*>(find(editor,"filterPlot"));
+    auto* q = dynamic_cast<Slider*>(find(editor,"filterQ"));
+    auto* qText = dynamic_cast<Label*>(find(editor,"filterQValue"));
+    check(plot && q && qText,"No filter plot");
+    check(std::abs(plot->xFor(2000)-2*plot->xFor(200)+plot->xFor(20))<0.001f,"Log frequency spacing");
+    setValue(fx.state,filterQ,8);
+    for (float shape : {1.0f,2.0f})
+    {
+        setValue(fx.state,filterType,shape);
+        check(q->getMaximum()==5 && q->getValue()==5 && qText->getText()=="5.0","Shelf range");
+        check(fx.readValues()[filterQ]==8,"Editor overwrote Q");
+        setValue(fx.state,filterType,0);
+        check(q->getValue()==8 && q->getMaximum()==8,"Peak Q restoration");
+    }
+    setValue(fx.state,filterQ,1);
+    plot->mouseWheelMove(pointerAt(*plot,{},0),{0,1,false,false,false});
+    check(std::abs(fx.readValues()[filterQ]-1.1f)<0.0001f,"Plot wheel");
+    GestureCount x(*fx.state.getParameter("filterFreq")), y(*fx.state.getParameter("filterGain"));
+    auto drag = pointerAt(*plot,{plot->xFor(200),plot->yFor(6)});
+    plot->mouseDown(drag);
+    plot->mouseDrag(drag);
+    plot->mouseUp(drag);
+    check(fx.readValues()[filterFreq]==200 && std::abs(fx.readValues()[filterGain]-6)<0.0001f
+          && x.complete(1) && y.complete(1),"Plot gesture");
+    plot->mouseDoubleClick(drag);
+    check(fx.readValues()[filterFreq]==3000 && std::abs(fx.readValues()[filterGain]+3)<0.0001f
+          && x.complete(2) && y.complete(2),"Plot reset");
+    for (auto corner : {Point<float>{-20,200},Point<float>{420,-20}})
+    {
+        const auto event = pointerAt(*plot,corner);
+        plot->mouseDown(event);
+        plot->mouseDrag(event);
+        plot->mouseUp(event);
+        const auto values = fx.readValues();
+        check(values[filterFreq]==(corner.x<0 ? 20 : 20000) && values[filterGain]==(corner.x<0 ? -12 : 12),
+              "Plot bounds");
+    }
+    check(x.complete(4) && y.complete(4),"Plot gesture boundaries");
+    defaults(fx.state);
+}
+
+void layoutTests(Component& panel)
+{
+    const auto fits = [](const String& name, const Font& font, int width)
+    {
+        const auto used = GlyphArrangement::getStringWidth(font,name);
+        check(used <= width+0.5f,"Text too wide: "+name+" "+String(used)+" / "+String(width));
+    };
+    for (auto* child : panel.getChildren())
+    {
+        if (auto* tab = dynamic_cast<ui::Action*>(child))
+        {
+            const float size = tab->getComponentID().startsWith("tab") ? (style::localeOf(*tab)==0 ? 16.5f : 14.5f) : 15.0f;
+            fits(tab->getTitle(),style::font(size,true),tab->getWidth()-23-8);
+            check(panel.getLocalBounds().contains(tab->getBounds()),"Tab outside editor "+tab->getTitle());
+        }
+        auto* card = dynamic_cast<ui::Card*>(child);
+        if (card == nullptr || !card->isVisible()) continue;
+        if (auto* split = dynamic_cast<ui::SplitCard*>(card)) layoutTests(*split);
+        for (auto* a : card->getChildren())
+        {
+            if (!a->isVisible()) continue;
+            if (auto* sw = dynamic_cast<ui::Switch*>(a); sw && sw->getWidth()>70)
+                fits(sw->button.getTitle(),style::font(14,true),sw->getWidth()-48);
+            check(card->getLocalBounds().contains(a->getBounds()),"Control outside card "+card->getName());
+            for (auto* b : card->getChildren())
+                check(!b->isVisible() || a==b || dynamic_cast<ui::BandPicker*>(a) || dynamic_cast<ui::BandPicker*>(b)
+                      || !a->getBounds().intersects(b->getBounds()),"Overlapping controls "+ui::titleOf(card->key));
+        }
+        fits(style::tr(*card,ui::titleOf(card->key)),style::font(card->titleSize(),true),
+             card->titleRight()-card->titleLeft()-4);
+        if (card->caption.isNotEmpty()) fits(style::tr(*card,card->caption),style::font(14),card->getWidth()-20);
+        if (card->choices && card->key != cureOn)
+            for (auto* item : card->choices->items)
+                fits(item->getTitle(),style::font(card->choices->textSize(),true),item->getWidth()-4);
+        for (auto* field : card->controls)
+        {
+            if (!field->isVisible()) continue;
+            const bool horizontal = field->slider.isHorizontal();
+            const int width = horizontal ? field->number.getX()-8 : field->getWidth();
+            const float size = horizontal ? (field->getWidth()<200 ? 13.5f : 15.0f) : 14.5f;
+            fits(field->displayName(),style::font(size,true),width);
+            fits(field->number.getText(),field->number.getFont(),field->number.getWidth());
+            for (auto end : {field->slider.getMinimum(),field->slider.getMaximum()})
+            {
+                const auto text = graphicGain(field->key) ? String(end,1) : defs[field->key].format((float)end);
+                fits(text,field->number.getFont(),field->number.getWidth());
+            }
+        }
+    }
+}
+
+void spectrumTests(Processor& fx)
+{
+    using ui::Spectrum;
+    defaults(fx.state);
+    auto plot = std::make_unique<Spectrum>(fx.spectrum);
+    MidiBuffer midi;
+    const auto peak = [&](int ch)
+    {
+        int column = 0;
+        for (int i=1; i<=Spectrum::width; ++i)
+            if (plot->levelAt(ch,i)>plot->levelAt(ch,column)) column = i;
+        return std::pair(Spectrum::frequency((float)column),plot->levelAt(ch,column));
+    };
+    const auto silent = [&] { return peak(0).second==Spectrum::floorDb && peak(1).second==Spectrum::floorDb; };
+    check(silent(),"Initial spectrum");
+    for (int hz : {32000,44100,48000,88200,96000,176400,192000})
+    {
+        setValue(fx.state,output,-6);
+        fx.prepareToPlay(hz,512);
+        const bool dry = hz==44100 || hz==32000;
+        const bool mono = hz==88200;
+        for (int pos=0; pos<hz/5+512;)
+        {
+            const int count = pos%2==0 ? 503 : 257;
+            AudioBuffer<float> buf(mono ? 1 : 2,count);
+            for (int i=0; i<count; ++i)
+            {
+                const double phase = (pos+i)*MathConstants<double>::twoPi/hz;
+                buf.setSample(0,i,(float)(0.25*std::sin(70.3125*phase)));
+                if (!mono) buf.setSample(1,i,(float)(0.125*std::sin(6000*phase)));
+            }
+            if (dry) fx.processBlockBypassed(buf,midi);
+            else fx.processBlock(buf,midi);
+            pos += count;
+        }
+        plot->update(hz);
+        for (int ch=0; ch<2; ++ch)
+        {
+            const auto [frequency,db] = peak(ch);
+            const bool bass = ch==0 || mono;
+            const float expectedDb = Decibels::gainToDecibels(bass ? 0.25f : 0.125f) - (dry ? 0 : 6);
+            const auto info = String(hz)+" Hz, ch "+String(ch)+": "+String(frequency)+" Hz, "+String(db)+" dBFS";
+            check(std::abs(frequency/(bass ? 70.3125f : 6000.0f)-1)<0.05f,"Spectrum frequency "+info);
+            // The tones are exactly on FFT bins at multiples of 48 kHz.
+            check(std::abs(db-expectedDb)<(hz%48000==0 ? 0.1f : 1.6f),"Spectrum gain "+info);
+        }
+        if (!mono) check(plot->levelAt(1,roundToInt(Spectrum::columnFor(70)))<-70,"Spectrum crosstalk");
+        if (hz==48000)
+        {
+            // Drain the processor's real output delay before simulating a paused host.
+            AudioBuffer<float> tail(2,Processor::latency);
+            tail.clear();
+            fx.processBlock(tail,midi);
+            plot->update(hz);
+            for (int i=0; i<32; ++i) plot->update(hz);
+            check(silent(),"Stale spectrum while paused");
+            AudioBuffer<float> restart(2,512);
+            restart.clear();
+            fx.processBlock(restart,midi);
+            check(restart.getMagnitude(0,512)==0,"Non-silent output on restart");
+            plot->update(hz);
+            check(silent(),"Old FFT window reappeared on restart");
+            tone(fx,hz);
+            plot->update(hz);
+            check(!silent(),"No spectrum after restarting");
+            AudioBuffer<float> zeros(2,12288);
+            zeros.clear();
+            fx.processBlock(zeros,midi);
+            plot->update(hz);
+            check(!silent(),"Spectrum should decay smoothly");
+            for (int i=0; i<32; ++i) plot->update(hz);
+            check(silent(),"Stale spectrum after stopping");
+        }
+        fx.reset();
+        plot->update(hz);
+        check(silent(),"Spectrum reset");
+    }
+    plot.reset();
+    defaults(fx.state);
+    fx.prepareToPlay(48000,512);
+    std::cout << "Stereo and mono output spectra, gain, bypass, reset and decay passed" << std::endl;
+}
+
+void tapTests()
+{
+    SpectrumTap tap;
+    AudioBuffer<float> input(1,21013), latest(2,8192);
+    bool cleared = false;
+    tap.push(input);
+    check(!tap.readLatest(latest,cleared),"Tap active without editor");
+    tap.setEnabled(true);
+    for (int pass=0; pass<9; ++pass)
+    {
+        for (int i=0; i<input.getNumSamples(); ++i) input.setSample(0,i,(float)(pass*30000+i));
+        tap.push(input);
+        check(tap.readLatest(latest,cleared) && !cleared,"Missing FIFO window");
+        for (int i=0; i<latest.getNumSamples(); ++i)
+            for (int ch=0; ch<2; ++ch)
+                check(latest.getSample(ch,i)==input.getSample(0,input.getNumSamples()-latest.getNumSamples()+i),
+                      "FIFO wrap or mono copy");
+        check(!tap.readLatest(latest,cleared),"Repeated FFT with stale samples");
+    }
+    for (int i=0; i<3; ++i) tap.push(input);
+    check(!tap.readLatest(latest,cleared) && cleared,"Stalled reader retained stale samples");
+    tap.push(input);
+    check(tap.readLatest(latest,cleared),"Tap did not recover");
+    tap.setEnabled(false);
+    tap.setEnabled(true);
+    check(!tap.readLatest(latest,cleared),"Reopened editor showed cached audio");
+}
+
+// Reproducible broadband test input for the actual output meters and analyser.
+void previewAudio(Processor& fx)
+{
+    juce::Random random(42);
+    MidiBuffer midi;
+    AudioBuffer<float> buf(2,512);
+    float low[2] {};
+    for (int block=0; block<40; ++block)
+    {
+        for (int j=0; j<512; ++j)
+            for (int ch=0; ch<2; ++ch)
+            {
+                const double t = (block*512+j)*MathConstants<double>::twoPi/48000;
+                const float noise = random.nextFloat()-0.5f;
+                low[ch] = 0.94f*low[ch]+0.06f*noise;
+                buf.setSample(ch,j,(float)(0.64f*low[ch]+0.035f*noise
+                    +0.12*std::sin((62+ch*22)*t)+0.052*std::cos((216+ch*65)*t)
+                    +0.025*std::cos((850+ch*414)*t)+0.013*std::sin((4200-ch*900)*t)));
+            }
+        fx.processBlock(buf,midi);
+    }
+    for (int i=0; i<100 && fx.peaks[0].load()>0; ++i)
+    {
+        Thread::sleep(5);
+        Timer::callPendingTimersSynchronously();
+    }
+    check(fx.peaks[0].load()==0,"Meter timer did not run");
+}
+
+#include "ParameterCoverage.inc"
+
 void editorTests(Processor& fx, bool screenshots)
 {
     defaults(fx.state);
     fx.reset();
-    if (screenshots) tone(fx,48000);
     std::unique_ptr<AudioProcessorEditor> editor(fx.createEditorIfNeeded());
     check(editor != nullptr, "Editor creation");
+    auto* spectrum = dynamic_cast<ui::Spectrum*>(find(*editor,"outputSpectrum"));
+    check(spectrum && spectrum->isVisible(),"Missing spectrum");
+    if (screenshots) snapshot(*editor,"silence.png");
+    previewAudio(fx);
+    check(spectrum->levelAt(0,roundToInt(ui::Spectrum::columnFor(62)))>-25,"Spectrum timer or editor tap");
     auto* langs = dynamic_cast<ComboBox*>(find(*editor,"language"));
     check(langs && langs->getNumItems()==3,"Missing languages");
     const auto before = fx.readValues();
@@ -175,12 +625,18 @@ void editorTests(Processor& fx, bool screenshots)
     {
         langs->setSelectedId(i,sendNotificationSync);
         check(fx.language.load()==i-1 && before==fx.readValues(),"Language changed audio state");
+        check(spectrum->getTitle()==style::translate(i-1,u8"实时频谱"),"Spectrum translation");
         if (screenshots) snapshot(*editor,"lang"+String(i)+".png");
     }
     MemoryBlock uiState;
     fx.language.store(2);
     fx.getStateInformation(uiState);
     fx.language.store(0);
+    reachabilityTests(fx,*editor,screenshots);
+    bindingTests(fx,*editor);
+    inputTests(fx,*editor);
+    responseTests();
+    plotTests(fx,*editor);
     fx.setStateInformation(uiState.getData(), (int)uiState.getSize());
     check(fx.language.load()==2 && before==fx.readValues(), "Language state restore");
     fx.language.store(0);
@@ -195,19 +651,40 @@ void editorTests(Processor& fx, bool screenshots)
     setValue(fx.state,bassOn,1);
     setValue(fx.state,clarityOn,1);
     auto* frequency = find(*editor,"bassFreq");
-    auto* sub = dynamic_cast<Button*>(find(*editor,"bassMode1"));
+    auto* sub = dynamic_cast<Button*>(find(*editor,"bassMode2"));
     check(frequency && sub && sub->onClick, "Bass mode controls");
     sub->onClick();
-    check(!frequency->isEnabled() && fx.readValues()[bassMode] == 1, "Subwoofer frequency lock");
+    check(!frequency->isEnabled() && fx.readValues()[bassMode] == 2, "Subwoofer frequency lock");
+    typed->setText("73",sendNotificationSync);
+    check(fx.readValues()[bassFreq]==87,"Edited locked frequency");
     setValue(fx.state,bassMode,0);
     check(frequency->isEnabled(), "Natural frequency unlock");
-    for (int i = 0; i < 6; ++i)
+    if (screenshots)
     {
-        auto* tab = dynamic_cast<Button*>(find(*editor,"tab"+String(i)));
-        check(tab && tab->onClick, "Missing tab");
-        tab->onClick();
-        check(tab->getToggleState(), "Tab not active");
-        if (screenshots) snapshot(*editor,"page"+String(i)+".png");
+        previewAudio(fx);
+        const auto hover = pointerAt(*spectrum,{63,95},0);
+        spectrum->mouseMove(hover);
+        snapshot(*editor,"hover.png");
+        spectrum->mouseExit(hover);
+    }
+    for (int language : {2,3,1})
+    {
+        langs->setSelectedId(language,sendNotificationSync);
+        auto& panel = *find(*editor,"tab0")->getParentComponent();
+        for (const auto& view : editorViews)
+        {
+            selectView(fx,panel,view);
+            layoutTests(panel);
+            if (screenshots)
+            {
+                const auto prefix = language==1 ? String() : "lang"+String(language)+"-";
+                const auto suffix = String(view.page)+view.suffix+".png";
+                snapshot(*editor,prefix+"page"+suffix);
+                editor->setSize(798,510);
+                snapshot(*editor,prefix+"small"+suffix);
+                editor->setSize(1064,680);
+            }
+        }
     }
     for (const auto& d : defs)
     {
@@ -217,7 +694,25 @@ void editorTests(Processor& fx, bool screenshots)
     }
     editor->setSize(798,510);
     if (screenshots) snapshot(*editor,"small.png");
-    std::cout << "Editor, six pages and " << numKeys << " parameter bindings passed" << std::endl;
+
+    // The sample rate can change while the headphone controls are hidden.
+    auto* vhe = find(*editor,"vheOn");
+    auto* cure = find(*editor,"cureOn");
+    auto* speaker = find(*editor,"speakerOn");
+    check(vhe && cure && speaker,"Missing headphone or speaker controls");
+    setValue(fx.state,vheOn,1);
+    setValue(fx.state,cureOn,1);
+    const auto enabled = fx.readValues();
+    for (int rate : {96000,44100,48000})
+    {
+        fx.prepareToPlay(rate,512);
+        previewAudio(fx);
+        check(vhe->isEnabled()==(rate!=96000),"Headphone surround availability "+String(rate));
+        check(cure->isEnabled() && speaker->isEnabled(),"Rate disabled unrelated effects");
+        check(fx.readValues()==enabled,"Sample rate changed effect settings");
+    }
+    std::cout << "VHE, crossfeed and speaker controls passed sample rate changes" << std::endl;
+    std::cout << "Editor, seven pages, nine views and " << numKeys << " parameter bindings passed" << std::endl;
 }
 }
 
@@ -225,8 +720,12 @@ int main(int argc, char** argv)
 try
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    sakura::Processor processor;
+    viperhost::Processor processor;
     audioTests(processor);
+    bankAudioTests(processor);
+    fileTests(processor);
+    tapTests();
+    spectrumTests(processor);
     editorTests(processor,argc > 1 && juce::String(argv[1]) == "--screenshots");
     processor.releaseResources();
     return 0;

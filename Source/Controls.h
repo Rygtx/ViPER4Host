@@ -1,8 +1,7 @@
 #pragma once
-#include "Parameters.h"
-#include "Style.h"
+#include "FilterPlot.h"
 
-namespace sakura::ui
+namespace viperhost::ui
 {
 using namespace style;
 
@@ -36,22 +35,28 @@ struct Switch final : Component
         {
             if (k == bypass)
             {
-                const auto fill = on ? muted : pink;
-                plate(g,b.reduced(2),19,over ? fill.brighter(0.08f) : fill,fill,2);
+                filledButton(g,b.reduced(2),14,on ? muted : pink,over);
                 icon(g,power,{ 16, b.getCentreY()-10,20,20 },white);
                 label(g,tr(*this,on ? u8"已旁路" : u8"效果开启"), b.withTrimmedLeft(26),16,white,true);
                 return;
             }
-            const auto fill = on ? colour : Colour(0xffded6e4);
-            const auto track = b.withSizeKeepingCentre(43,24);
-            g.setColour(over ? fill.darker(0.08f) : fill);
-            g.fillRoundedRectangle(track,12);
-            const auto thumb = Box(18,18).withCentre({ b.getCentreX()+(on ? 9.5f : -9.5f), b.getCentreY() });
+            if (b.getWidth() > 70)
+            {
+                label(g,tr(*this,titleOf(k)),b.withTrimmedRight(48),14,emphasised ? ink : muted,true);
+                b = b.removeFromRight(47);
+            }
+            const auto fill = on ? colour : Colour(0xffccc3d7);
+            const bool compact = getWidth() > 70;
+            const float h = compact ? 20.0f : 24.0f;
+            const auto track = b.withSizeKeepingCentre(compact ? 35.0f : 43.0f,h);
+            g.setColour(over ? fill.darker(0.10f) : emphasised ? fill : wash(fill,0.65f));
+            g.fillRoundedRectangle(track,h*0.5f);
+            const auto thumb = Box(h-6,h-6).withCentre({ on ? track.getRight()-h*0.5f : track.getX()+h*0.5f, b.getCentreY() });
             g.setColour(ink.withAlpha(0.13f));
             g.fillEllipse(thumb.translated(0,1.5f));
             g.setColour(white);
             g.fillEllipse(thumb);
-            if (on) flower(g,thumb.getCentreX(),thumb.getCentreY(),6.0f,colour);
+            if (on) star(g,thumb.getCentreX(),thumb.getCentreY(),compact ? 5.0f : 6.5f,solid(colour));
         })
     {
         button.setClickingTogglesState(true);
@@ -61,114 +66,169 @@ struct Switch final : Component
         attachment = std::make_unique<State::ButtonAttachment>(state, defs[k].id, button);
     }
     void resized() override { button.setBounds(getLocalBounds()); }
+    bool emphasised = true;
     Action button;
     std::unique_ptr<State::ButtonAttachment> attachment;
 };
 
-struct Control final : Component
+struct Control final : Component, private AsyncUpdater
 {
     enum Type { rotary, vertical, horizontal };
-    Control(State& state, Key k, Colour c, Type t = rotary) : key(k), colour(c), type(t)
+    static Type typeFor(Key k)
+    {
+        if (graphicGain(k) || (k >= lowWidth && k <= highWidth) || k == sideLow || k == sideHigh
+            || (k >= lowThreshold && k <= highThreshold) || k == lowMidThreshold || k == highMidThreshold || k == fetThreshold || dynamicField(k,filterThreshold))
+            return vertical;
+        if (k == psyOriginal || k == irCross || k == imageLow || k == imageHigh || k == wet || k == reverbDry
+            || k == mix || k == output || k == pan || k == leftGain || k == rightGain
+            || dynamicField(k,filterFreq) || dynamicField(k,filterGain))
+            return horizontal;
+        return rotary;
+    }
+
+    Control(State& state, Key k, Colour c) : key(k), type(typeFor(k)), slider(k), colour(c)
     {
         auto& d = defs[key];
         slider.setName(titleOf(k));
         slider.setComponentID(d.id);
-        slider.setTitle(d.name);
         slider.setSliderStyle(type == rotary ? Slider::RotaryHorizontalVerticalDrag
                               : type == vertical ? Slider::LinearVertical : Slider::LinearHorizontal);
         slider.setTextBoxStyle(Slider::NoTextBox,false,0,0);
         slider.setMouseDragSensitivity(170);
         slider.setRotaryParameters(3.84f,8.725f,true);
-        slider.setColour(Slider::rotarySliderFillColourId, colour);
-        slider.setColour(Slider::trackColourId, colour);
-        slider.setTooltip(d.name);
+        slider.setColour(Slider::rotarySliderFillColourId, c);
+        slider.setColour(Slider::trackColourId, c);
         slider.setMouseCursor(type == horizontal ? MouseCursor::LeftRightResizeCursor : MouseCursor::UpDownResizeCursor);
         addAndMakeVisible(slider);
         attachment = std::make_unique<State::SliderAttachment>(state,d.id,slider);
         number.setEditable(true,true);
-        number.setColour(Label::textColourId,ink);
+        number.setColour(Label::textColourId,type == horizontal ? accentText(c) : ink);
         number.setColour(Label::textWhenEditingColourId,ink);
         number.setColour(Label::backgroundWhenEditingColourId,wash(c));
         number.setColour(Label::outlineWhenEditingColourId,c);
         number.setColour(TextEditor::textColourId,ink);
         number.setColour(TextEditor::backgroundColourId,white);
-        number.setJustificationType(type == horizontal ? Justification::centredRight : Justification::centred);
+        number.setColour(TextEditor::highlightColourId,accentText(c));
+        number.setColour(TextEditor::highlightedTextColourId,white);
+        number.setJustificationType(Justification::centred);
+        number.setRepaintsOnMouseActivity(true);
         number.setBorderSize(BorderSize<int>(0));
-        number.setFont(font(type == rotary ? 16.5f : 15.0f,true));
+        number.setFont(font(type == rotary ? 16.5f : graphicGain(k) ? 14.0f : 15.0f,true));
         number.setMouseCursor(MouseCursor::IBeamCursor);
         number.setComponentID(String(d.id)+"Value");
+        // Restore the current automated value even if the edit was cancelled or unchanged.
+        number.onEditorHide = [this]{ triggerAsyncUpdate(); };
         number.onTextChange = [this,&state]
         {
-            auto text = number.getText().trim().replaceCharacter(',', '.');
-            if (key == pan && (text.startsWithIgnoreCase("L") || text.startsWithIgnoreCase("R")))
-                text = (text.startsWithIgnoreCase("L") ? String("-") : String()) + text.substring(1).trim();
-            if (key == fetRatio || key == triRatio) text = text.upToFirstOccurrenceOf(":",false,false);
-            const auto numeric = text.initialSectionContainingOnly("+-0123456789.");
-            const auto tail = text.substring(numeric.length()).trim();
-            const auto digits = numeric.trimCharactersAtStart("+-");
-            if (numeric.length()-digits.length() <= 1 && digits.containsAnyOf("0123456789")
-                && digits.containsOnly("0123456789.") && digits.retainCharacters(".").length() <= 1
-                && (tail.isEmpty() || tail.equalsIgnoreCase(String(defs[key].unit).trim())))
-                setValue(state,key,jlimit(defs[key].min,defs[key].max,numeric.getFloatValue()));
+            if (const auto value = parseValue(key,number.getText()); value && isEnabled())
+                setValue(state,key,std::min(*value,(float)slider.getMaximum()));
             refresh();
         };
         addAndMakeVisible(number);
         slider.onValueChange = [this]{ refresh(); };
-        refresh();
-        if (key == bassFreq)
+        translateControl();
+        if (key == bassFreq || key == monoFreq)
         {
-            mode = std::make_unique<ParameterAttachment>(*state.getParameter(defs[bassMode].id),
+            mode = std::make_unique<ParameterAttachment>(*state.getParameter(defs[key == bassFreq ? bassMode : monoMode].id),
                 [this](float v)
                 {
-                    const bool adjustable = v < 0.5f;
+                    const bool adjustable = v < 1.5f;
+                    if (!adjustable) number.hideEditor(true);
                     setEnabled(adjustable);
-                    setAlpha(adjustable ? 1.0f : 0.48f);
-                    refresh();
-                    repaint();
+                    slider.setAlpha(adjustable ? 1.0f : 0.40f);
+                    translateControl();
                 });
-            mode->sendInitialUpdate();
         }
+        if (dynamicField(key,filterQ))
+        {
+            mode = std::make_unique<ParameterAttachment>(*state.getParameter(defs[key-2].id),
+                [this,param=state.getParameter(d.id)](float shape)
+                {
+                    // Limit only the displayed slope. Switching back restores the host's peak Q.
+                    slider.setRange(defs[filterQ].min,maxFilterQ(roundToInt(shape)),0.1);
+                    slider.setValue(param->convertFrom0to1(param->getValue()),dontSendNotification);
+                    translateControl();
+                });
+        }
+        if (mode) mode->sendInitialUpdate();
+    }
+    void handleAsyncUpdate() override { refresh(); }
+    void setEmphasised(bool used)
+    {
+        // These values can be edited in advance even while the mode ignores them.
+        slider.setAlpha(used ? 1.0f : 0.46f);
+        number.setColour(Label::textColourId,used ? (type == horizontal ? accentText(colour) : ink) : muted);
     }
     void resized() override
     {
         if (type == horizontal)
         {
             slider.setBounds(0,22,getWidth(),getHeight()-22);
-            number.setBounds(getWidth()-101,0,94,23);
+            const int fieldWidth = std::min(82,getWidth()/2);
+            number.setBounds(getWidth()-fieldWidth-7,0,fieldWidth,22);
         }
         else
         {
-            slider.setBounds(0,0,getWidth(),getHeight()-40);
+            slider.setBounds(0,0,getWidth(),getHeight()-42);
             number.setBounds(0,getHeight()-42,getWidth(),23);
         }
     }
+    String displayName() const
+    {
+        if (dynamicField(key,filterQ) && slider.getMaximum() < defs[key].max) return tr(*this,u8"斜率");
+        return tr(*this,titleOf(key));
+    }
     void refresh()
     {
-        float v = (float)slider.getValue();
-        String value = type == vertical ? String(v,1) : defs[key].format(v);
+        float v = displayedValue ? displayedValue() : (float)slider.getValue();
+        String value = graphicGain(key) ? String(v,1) : defs[key].format(v);
         if (key == diffLP && v == 0) value = tr(*this,u8"关闭");
-        if (key == bassFreq && !isEnabled()) value = tr(*this,u8"固定频点");
+        if ((key == bassFreq || key == monoFreq) && !isEnabled()) value = tr(*this,u8"固定频点");
         if (key == pan && v != 0) value = String(v<0 ? "L " : "R ") + String(std::abs(v),0) + "%";
         if (!number.isBeingEdited()) number.setText(value,dontSendNotification);
-        slider.setTooltip(tr(*this,titleOf(key)) + "   /   " + tr(*this,u8"双击复位"));
-        number.setTitle(tr(*this,titleOf(key)));
         repaint();
+    }
+    void translateControl()
+    {
+        const auto name = displayName();
+        slider.setTitle(name);
+        const auto range = defs[key].format((float)slider.getMinimum()) + " – "
+                         + defs[key].format((float)slider.getMaximum());
+        slider.setTooltip(isEnabled() ? name + "   " + range + "   /   " + tr(*this,u8"双击复位")
+                                      : tr(*this,u8"固定频点"));
+        number.setTitle(name);
+        refresh();
     }
     void paint(Graphics& g) override
     {
         auto b = getLocalBounds().toFloat();
-        auto name = tr(*this,titleOf(key));
+        auto name = displayName();
+        const bool hot = number.isMouseOver() || number.hasKeyboardFocus(false);
+        if (isEnabled() && !number.isBeingEdited() && (hot || type == horizontal))
+        {
+            auto field = number.getBounds().toFloat().reduced(0.5f);
+            if (type != horizontal)
+                field = field.withSizeKeepingCentre(std::min(88.0f,field.getWidth()),field.getHeight());
+            g.setColour(wash(colour,hot ? 0.16f : 0.09f));
+            g.fillRoundedRectangle(field,6);
+            if (hot)
+            {
+                g.setColour(colour);
+                g.drawRoundedRectangle(field,6,1);
+            }
+        }
         if (type == horizontal)
-            label(g,name,b.removeFromTop(23).reduced(7,0),15,ink,true,Justification::centredLeft);
+            label(g,name,{7,0,(float)number.getX()-8,22},getWidth() < 200 ? 13.5f : 15.0f,ink,true,Justification::centredLeft);
         else
             label(g,name,b.removeFromBottom(20),14.5f,muted,true);
     }
 
+    std::function<float()> displayedValue;
     Label number;
     Key key;
-    Colour colour;
     Type type;
-    Slider slider;
+    ParameterSlider slider;
+    Colour colour;
     std::unique_ptr<State::SliderAttachment> attachment;
     std::unique_ptr<ParameterAttachment> mode;
 };
@@ -176,27 +236,39 @@ struct Control final : Component
 struct Choices final : Component
 {
     Choices(State& state, Key key, Colour accent, bool large)
-        : colour(accent), tall(large),
-          attachment(*state.getParameter(defs[key].id), [this](float v) { selected = roundToInt(v); repaint(); })
+        : colour(accent), tall(large), compactBass(key==bassMode || key==monoMode),
+          attachment(*state.getParameter(defs[key].id), [this,key](float v)
+          {
+              const int selected = roundToInt(v) - (key == psyOrder ? 2 : 0);
+              for (int i=0; i<items.size(); ++i)
+                  items[i]->setToggleState(i == selected,dontSendNotification);
+          })
     {
         auto names = StringArray::fromTokens(defs[key].items, "|", "");
         if (key == psyOrder) names = StringArray { "2", "3", "4", "5" };
+        if (key == curePreset) names = StringArray { "650 Hz / 9.5 dB", "700 Hz / 6.0 dB", "700 Hz / 4.5 dB" };
         if (key == diffSide) names = StringArray { String(u8"右声道延迟"),String(u8"左声道延迟") };
-        if (key == filterType) names = StringArray { String(u8"峰值"),String(u8"低架"),String(u8"高架") };
+        if (dynamicField(key,filterType)) names = StringArray { String(u8"峰值"),String(u8"低架"),String(u8"高架") };
         if (key == analogMode) names = StringArray { String(u8"轻柔"),String(u8"经典"),String(u8"浓郁") };
-        if (key == bassMode) names = StringArray { String(u8"自然"),String(u8"超低音") };
+        if (key == bassMode || key == monoMode) names = StringArray { String(u8"自然"),"Pure Bass+",String(u8"超低音") };
+        if (key == lufsSpeed) names = StringArray { String(u8"慢速"),String(u8"标准"),String(u8"快速") };
         if (key == clarityMode) names.set(0,u8"自然");
         const int offset = key == psyOrder ? 2 : 0;
         for (int i = 0; i < names.size(); ++i)
         {
-            auto* button = items.add(new Action(names[i], [this,i,offset,name=names[i]](Graphics& g, Box b, bool over, bool)
+            auto* button = items.add(new Action(names[i], [this,key,i,name=names[i]](Graphics& g, Box b, bool over, bool active)
             {
-                const bool active = i+offset == selected;
                 auto box = b.reduced(2);
                 if (active || over)
                     plate(g,box,tall ? 14.0f : 11.0f,active ? white : wash(colour,0.045f),
                           wash(colour,active ? 0.36f : 0.14f),active ? 1.5f : 0);
-                const auto text = active ? colour.darker(0.22f) : muted;
+                const auto text = active ? accentText(colour) : over ? ink : muted;
+                if (key == curePreset)
+                {
+                    label(g,name.upToFirstOccurrenceOf(" / ",false,false),box.withTrimmedBottom(39),17,text,true);
+                    label(g,name.fromFirstOccurrenceOf(" / ",false,false),box.withTrimmedTop(36),15,text,active);
+                    return;
+                }
                 if (tall)
                 {
                     const float cx = b.getCentreX();
@@ -208,33 +280,46 @@ struct Choices final : Component
                     }
                     box = box.removeFromBottom(34);
                 }
-                label(g,tr(*this,name),box,14.5f,text,active);
+                label(g,tr(*this,name),box,textSize(),text,active);
             }));
+            button->setToggleable(true);
             button->onClick = [this,i,offset]{ attachment.setValueAsCompleteGesture((float)(i+offset)); };
             button->setComponentID(String(defs[key].id) + (key == psyOrder && i == 0 ? String() : String(i)));
             addAndMakeVisible(button);
         }
         attachment.sendInitialUpdate();
     }
+    float textSize() const { return compactBass ? 13.0f : 14.5f; }
     void resized() override
     {
         auto b = getLocalBounds().reduced(2);
+        if (compactBass)
+        {
+            // Leave the same padding around each translated mode name.
+            const auto face = font(textSize(),true);
+            auto width = [&](int i) { return (int)std::ceil(GlyphArrangement::getStringWidth(face,items[i]->getTitle())); };
+            const int spare = b.getWidth()-width(0)-width(1)-width(2);
+            items[0]->setBounds(b.removeFromLeft(width(0)+spare/3));
+            items[1]->setBounds(b.removeFromLeft(width(1)+(spare-spare/3)/2));
+            items[2]->setBounds(b);
+            return;
+        }
         for (int i = 0; i < items.size(); ++i)
             items[i]->setBounds(b.removeFromLeft(b.getWidth() / (items.size()-i)));
     }
     void paint(Graphics& g) override
     {
-        g.setColour(wash(colour,0.085f));
+        g.setColour(wash(colour,0.09f));
         g.fillRoundedRectangle(getLocalBounds().toFloat(), tall ? 17.0f : 13.0f);
     }
     Colour colour;
     bool tall;
-    int selected = 0;
+    const bool compactBass;
     OwnedArray<Action> items;
     ParameterAttachment attachment;
 };
 
-struct Card final : Component
+struct Card : Component
 {
     Card(State& state, Key enable, Icon glyph, Colour c, std::initializer_list<Key> knobs,
          Key mode = numKeys, String note = {})
@@ -243,65 +328,153 @@ struct Card final : Component
         if (key != ceiling)
         {
             toggle = std::make_unique<Switch>(state,key,c);
+            toggle->button.onClick = [this]{ repaint(); };
             addAndMakeVisible(*toggle);
         }
         for (auto k : knobs)
         {
-            auto* value = controls.add(new Control(state,k,c,key == eqOn ? Control::vertical : Control::rotary));
+            auto* value = controls.add(new Control(state,k,c));
             addAndMakeVisible(value);
         }
-        if (key == channelOn)
+        if (key == systemOn)
         {
-            balance = std::make_unique<Control>(state,pan,c,Control::horizontal);
-            addAndMakeVisible(*balance);
+            headerLimit = 282;
+            auto update = [this]
+            {
+                auto& x = control(xLow);
+                x.refresh();
+                for (auto* item : controls)
+                    if (item->key!=strength && item->key!=xLow)
+                        item->setEmphasised(item->key!=xHigh && x.slider.getValue()>120);
+                repaint();
+            };
+            control(xLow).slider.onValueChange = update;
+            update();
+        }
+        if (key == bassOn || key == monoOn)
+        {
+            ramp = std::make_unique<Switch>(state,key == bassOn ? bassAntiPop : monoAntiPop,c);
+            addAndMakeVisible(*ramp);
         }
         if (mode != numKeys)
         {
-            choices = std::make_unique<Choices>(state,mode,c,controls.isEmpty());
+            choices = std::make_unique<Choices>(state,mode,c,key == analogOn || key == cureOn);
             addAndMakeVisible(*choices);
         }
     }
-    void resized() override
+    Control& control(Key id) const
     {
-        if (toggle) toggle->setBounds(getWidth()-67,11,52,35);
+        return **std::find_if(controls.begin(),controls.end(),[id](auto* value){ return value->key == id; });
+    }
+    virtual void translateControls()
+    {
+        if (toggle)
+        {
+            toggle->button.setTitle(tr(*this,titleOf(key)));
+            toggle->button.setTooltip(toggle->button.getTitle());
+        }
         if (choices)
         {
-            if (controls.isEmpty()) choices->setBounds(20,80,getWidth()-40,98);
-            else if (key == dynamicEqOn) choices->setBounds(getWidth()-375,12,290,34);
-            else choices->setBounds(key == psyOn ? 97 : 20,getHeight()-55,getWidth()-(key == psyOn ? 117 : 40),36);
+            for (auto* item : choices->items)
+                item->setTitle(tr(*this,item->getName()));
+            if (choices->compactBass) choices->resized();
         }
-        if (balance) balance->setBounds(20,167,getWidth()-40,55);
-        const bool wide = key == eqOn || key == dynamicEqOn;
-        auto area = getLocalBounds().reduced(wide ? 23 : 12,0);
+        if (ramp)
+        {
+            ramp->button.setTitle(tr(*this,u8"防爆音"));
+            ramp->button.setTooltip(tr(*this,u8"启用时淡入一秒"));
+        }
+        for (auto* value : controls) value->translateControl();
+    }
+    bool compactBass() const { return key==bassOn || key==monoOn || key==psyOn; }
+    float titleSize() const { return compactBass() ? 16.5f : 18.5f; }
+    int titleLeft() const { return compactBass() ? 15 : 62; }
+    int titleRight() const
+    {
+        return headerLimit > 0 ? headerLimit : toggle ? toggle->getX()-5 : getWidth()-110;
+    }
+    void resized() override
+    {
+        if (toggle) toggle->setBounds(getWidth()-(compactBass() ? 59 : 67),11,52,35);
+        if (compactBass())
+        {
+            controls[0]->setBounds(8,53,110,107);
+            controls[1]->setBounds(118,53,110,107);
+            if (ramp)
+            {
+                choices->setBounds(6,168,getWidth()-12,40);
+                ramp->setBounds((getWidth()-138)/2,215,138,36);
+            }
+            else
+            {
+                control(psyOriginal).setBounds(10,164,getWidth()-20,46);
+                choices->setBounds(70,215,getWidth()-82,36);
+            }
+            return;
+        }
+        if (choices)
+        {
+            if (key == vheOn) choices->setBounds(50,91,getWidth()-100,58);
+            else if (key == cureOn) choices->setBounds(50,57,getWidth()-100,100);
+            else if (controls.isEmpty()) choices->setBounds(20,80,getWidth()-40,98);
+            else choices->setBounds(20,getHeight()-55,getWidth()-40,36);
+        }
+        if (key == imageOn || key == reverbOn)
+        {
+            const int bottomRow = getHeight()-65;
+            for (int i=0; i<3; ++i)
+                controls[i]->setBounds(12+i*335/3,53,(i+1)*335/3-i*335/3,bottomRow-59);
+            controls[3]->setBounds(12,bottomRow,164,50);
+            controls[4]->setBounds(181,bottomRow,164,50);
+            return;
+        }
+        if (key == channelOn)
+        {
+            for (int i=0; i<controls.size(); ++i)
+                controls[i]->setBounds(20,55+i*57,getWidth()-40,51);
+            return;
+        }
+        auto area = getLocalBounds().reduced(12,0);
         area.removeFromTop(56);
-        area.removeFromBottom(balance ? 75 : choices && !wide ? 60 : 20);
-        const int h = std::min(area.getHeight(), key == eqOn ? 169 : 150);
+        area.removeFromBottom(choices ? 60 : 20);
+        const int h = std::min(area.getHeight(), 150);
         const int w = std::min(area.getWidth(),145*controls.size());
         auto row = area.withSizeKeepingCentre(w,h);
         for (int i = 0; i < controls.size(); ++i)
             controls[i]->setBounds(row.removeFromLeft(row.getWidth()/(controls.size()-i)));
     }
+    void paintSurface(Graphics& g, Box b) const
+    {
+        const bool active = !toggle || toggle->button.getToggleState();
+        plate(g,b,19,white,active ? wash(colour,0.43f) : rim);
+        if (compactBass()) return;
+        const Box badge(18,12,34,34);
+        g.setColour(active ? solid(colour) : wash(colour));
+        g.fillRoundedRectangle(badge,11);
+        icon(g,symbol,badge.reduced(6),active ? white : solid(colour));
+    }
     void paint(Graphics& g) override
     {
         auto b = getLocalBounds().toFloat();
-        plate(g,b.reduced(1).withTrimmedBottom(3),21);
-        g.setColour(wash(colour));
-        g.fillRoundedRectangle(18,12,34,34,12);
-        icon(g,symbol,{24,18,22,22},colour.darker(0.05f));
+        paintSurface(g,b.reduced(1).withTrimmedBottom(3));
         auto title = tr(*this,titleOf(key));
-        auto titleFont = font(18.5f,true);
-        float size = GlyphArrangement::getStringWidth(titleFont,title);
-        label(g,title,{62,10,size+3,38},18.5f,ink,true,Justification::centredLeft);
-        const float titleEnd = size + 74;
-        if (localeOf(*this) == 0 && GlyphArrangement::getStringWidth(font(13.5f),defs[key].name) < b.getWidth()-titleEnd-72)
-            label(g,defs[key].name,{titleEnd,11,b.getWidth()-titleEnd-70,38},13.5f,muted,false,Justification::centredLeft);
-        if (key == psyOn) label(g,tr(*this,u8"阶数"),{18,186,78,36},14,muted,true);
-        if (key == eqOn)
+        const auto size = GlyphArrangement::getStringWidth(font(titleSize(),true),title);
+        const float limit = (float)titleRight();
+        label(g,title,{(float)titleLeft(),10,limit-titleLeft()-4,38},titleSize(),ink,true,Justification::centredLeft);
+        const float titleEnd = size + titleLeft() + 12;
+        const auto subtitle = localeOf(*this) == 0 ? String(defs[key].name) : String();
+        const float available = limit - titleEnd;
+        if (subtitle.isNotEmpty() && GlyphArrangement::getStringWidth(font(13.5f),subtitle) < available)
+            label(g,subtitle,{titleEnd,11,available,38},13.5f,muted,false,Justification::centredLeft);
+        if (key == systemOn)
         {
-            g.setColour(wash(colour,0.22f));
-            g.drawHorizontalLine(120,23,b.getWidth()-23);
-            label(g,u8"±12 dB", {b.getWidth()-158,12,70,34},14,muted,true);
+            const bool bassOnly = control(xLow).slider.getValue()<=120;
+            const auto message = bassOnly ? tr(*this,u8"X 低频 ≤ 120 Hz 时仅低音强度生效")
+                                          : tr(*this,u8"X 高频在当前算法中相消");
+            label(g,message,{288,11,359,36},13,muted,false,Justification::centredRight);
         }
+        if (key == psyOn) label(g,tr(*this,u8"阶数"),{10,215,58,36},14,muted,true);
+        if (key == vheOn) label(g,tr(*this,u8"环绕等级"),{16,56,b.getWidth()-32,28},15,muted,true);
         if (key == speakerOn)
         {
             for (float x : { b.getCentreX()-42, b.getCentreX()+42 })
@@ -318,7 +491,7 @@ struct Card final : Component
         {
             g.setColour(wash(colour));
             g.fillRoundedRectangle(b.getRight()-102,16,84,25,12);
-            label(g,tr(*this,u8"常开"),{b.getRight()-102,16,84,25},14,colour.darker(0.2f),true);
+            label(g,tr(*this,u8"常开"),{b.getRight()-102,16,84,25},14,accentText(colour),true);
         }
         if (caption.isNotEmpty())
             label(g,tr(*this,caption),{10,b.getHeight()-56,b.getWidth()-20,34},14,muted);
@@ -327,9 +500,10 @@ struct Card final : Component
     Icon symbol;
     Colour colour;
     String caption;
-    std::unique_ptr<Control> balance;
     std::unique_ptr<Switch> toggle;
     std::unique_ptr<Choices> choices;
     OwnedArray<Control> controls;
+    std::unique_ptr<Switch> ramp;
+    int headerLimit = 0;
 };
 }

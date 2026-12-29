@@ -12,11 +12,11 @@ call "%vsdir%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -no_logo || g
 if /i not "%VSCMD_ARG_TGT_ARCH%"=="x64" goto missing
 rem Keep MSVC /showIncludes in the same encoding at configure and build time.
 chcp 65001 >nul
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAKURA_TESTS=ON || goto fail
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVIPER4HOST_TESTS=ON || goto fail
 cmake --build build --parallel 8 || goto fail
 ctest --test-dir build --output-on-failure || goto fail
-cmake --install build --prefix out/Sakura-Win64 || goto fail
-echo Ready in out\Sakura-Win64
+cmake --install build --prefix out/ViPER4Host-Win64 || goto fail
+echo Ready in out\ViPER4Host-Win64
 set "result=0"
 goto done
 :missing

@@ -1,9 +1,11 @@
 #pragma once
 #include "Parameters.h"
+#include "Correction.h"
+#include "SpectrumTap.h"
 
 class ViPER;
 
-namespace sakura
+namespace viperhost
 {
 class Processor final : public juce::AudioProcessor
 {
@@ -18,7 +20,7 @@ public:
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return "Sakura"; }
+    const juce::String getProgramName(int) override { return JucePlugin_Name; }
     void changeProgramName(int, const juce::String&) override {}
 
     bool isBusesLayoutSupported(const BusesLayout&) const override;
@@ -37,8 +39,10 @@ public:
 
     Values readValues() const noexcept;
     static constexpr int latency = 256;
-    State state { *this, nullptr, "Sakura", makeLayout() };
+    State state { *this, nullptr, "ViPER4Host", makeLayout() };
     std::array<std::atomic<float>, 2> peaks {};
+    SpectrumTap spectrum;
+    Correction correction;
     std::atomic<int> language { 0 }; // Editor preference, outside the automation parameter list.
     std::atomic<int> currentRate { 0 };
     static bool supportsRate(int rate) { return rate >= 44100 && rate <= 192000; }

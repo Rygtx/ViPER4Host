@@ -2,28 +2,36 @@
 #include "Editor.h"
 #include <viper/ViPER.h>
 
-namespace sakura
+namespace viperhost
 {
 namespace
 {
+constexpr int stateVersion = 2;
+
 float gain(float db) { return juce::Decibels::decibelsToGain(db); }
 float finite(float x) { return std::isfinite(x) ? x : 0.0f; }
 
 template <typename Compressor>
-void configureCompressor(Compressor& c, float db, float ratio, float attack, float release)
+void configureCompressor(Compressor& c, const Values& v, CompressorKeys keys, bool linked = false)
 {
+    const auto get = [&](Key k) { return v[keys.field(k)]; };
     constexpr float dbToLn = 0.11512925465f;
-    c.threshold = db * dbToLn;
-    c.ratio = 1.0f / ratio - 1.0f;
-    c.knee = 4 * dbToLn;
-    c.attack = attack * 0.001f;
-    c.release = release * 0.001f;
-    c.max_attack = 0.08f;
-    c.max_release = 0.5f;
-    c.crest = 0.2f;
-    c.adapt = 2.5f;
-    c.knee_multi = 2.0f;
-    c.no_clip = true;
+    c.threshold = v[keys.threshold] * dbToLn;
+    c.ratio = !linked && get(fetRaw) ? get(fetSlope) : 1.0f / v[linked ? triRatio : keys.ratio] - 1.0f;
+    c.knee = get(fetKnee) * dbToLn;
+    c.knee_auto = get(fetKneeAuto) != 0;
+    c.gain = get(fetGain) * dbToLn;
+    c.gain_auto = get(fetGainAuto) != 0;
+    c.attack = v[keys.attack] * 0.001f;
+    c.attack_auto = get(fetAttackAuto) != 0;
+    c.release = v[keys.release] * 0.001f;
+    c.release_auto = get(fetReleaseAuto) != 0;
+    c.max_attack = get(fetMaxAttack) * 0.001f;
+    c.max_release = get(fetMaxRelease) * 0.001f;
+    c.crest = get(fetCrest) * 0.001f;
+    c.adapt = get(fetAdapt);
+    c.knee_multi = get(fetKneeMulti);
+    c.no_clip = get(fetNoClip) != 0;
 }
 
 float mixTarget(const Values& v)
@@ -61,38 +69,46 @@ Values Processor::readValues() const noexcept
 void Processor::prepareToPlay(double sampleRate, int)
 {
     const int hz = juce::roundToInt(sampleRate);
-    currentRate.store(hz);
     trim.reset(juce::jmax(1.0, sampleRate), 0.015);
     wetMix.reset(juce::jmax(1.0, sampleRate), 0.015);
     engine.reset();
+    correction.prepare(hz);
     if (supportsRate(hz))
     {
         engine = std::make_unique<ViPER>();
         engine->SetSamplingRate((uint32_t) hz);
         engine->ResetAllEffects();
 
+        // The upstream FET constructor enables processing even though
+        // CurrentParams() starts with a disabled compressor.
+        engine->ApplyFetCompressor({});
         // Reserve lazy work buffers in the two upstream crossover effects before playback.
         Values warmup {};
         for (int k = 0; k < numKeys; ++k)
             warmup[k] = defs[k].initial;
-        warmup[imageOn] = warmup[triOn] = 1;
+        warmup[imageOn] = warmup[triOn] = warmup[multiBands] = 1;
         configure(warmup);
         std::fill(frames.begin(), frames.end(), 0.0f);
         engine->Process(frames, block);
     }
     reset();
+    currentRate.store(hz);
 }
 
 void Processor::releaseResources()
 {
     engine.reset();
+    correction.prepare(0);
+    spectrum.reset();
     currentRate.store(0);
     for (auto& p : peaks) p.store(0);
 }
 
 void Processor::reset()
 {
+    correction.reset();
     const auto v = readValues();
+    spectrum.reset();
     dry = {};
     writeIndex = 0;
     for (auto& p : peaks) p.store(0);
@@ -122,43 +138,51 @@ void Processor::configure(const Values& v)
         p.master_limiter.left_gain = gain(v[leftGain]);
         p.master_limiter.right_gain = gain(v[rightGain]);
     }
-    p.bass = { on(bassOn), on(bassMode) ? 2 : 0, (uint32_t) v[bassFreq], v[bassGain], false };
-    p.bass_mono = { on(monoOn), 0, (uint32_t) v[monoFreq], v[monoGain], false };
+    p.bass = { on(bassOn), (int) v[bassMode], (uint32_t) v[bassFreq], v[bassGain], on(bassAntiPop) };
+    p.bass_mono = { on(monoOn), (int) v[monoMode], (uint32_t) v[monoFreq], v[monoGain], on(monoAntiPop) };
     p.psychoacoustic_bass = { on(psyOn), (uint32_t) v[psyCut], percent(psyIntensity),
                               (uint32_t) v[psyOrder], percent(psyOriginal) };
     p.clarity = { on(clarityOn), (int) v[clarityMode], v[clarityGain] };
     p.tube_simulator = { on(tubeOn), (int) v[tubeType], percent(tubeDrive), percent(tubeMix) };
     // The ViPER reverb model internally doubles its dry parameter.
-    p.reverb = { on(reverbOn), percent(room), percent(width), percent(damp), percent(wet), 0.5f };
+    p.reverb = { on(reverbOn), percent(room), percent(width), percent(damp), percent(wet), percent(reverbDry) };
     p.analog_x = { on(analogOn), (int) v[analogMode] };
     p.spectrum_extension = { on(spectrumOn), (int) v[spectrumFreq], v[exciter] };
     p.field_surround = { on(fieldOn), v[widen], v[centre], (short) v[depth] };
     p.diff_surround = { on(diffOn), v[delayMs], on(diffSide), percent(diffWet), v[diffLP] };
     p.stereo_imager = { on(imageOn), percent(lowWidth), percent(midWidth),
-                        percent(highWidth), 200.0f, 4000.0f };
+                        percent(highWidth), v[imageLow], v[imageHigh] };
     p.cure = { on(cureOn), (int) v[curePreset] };
     p.equalizer.enable = on(eqOn);
-    p.equalizer.band_count = 10;
-    static_assert(eq16k - eq31 == 9);
-    std::copy_n(v.begin() + eq31, 10, p.equalizer.band_levels.begin());
+    const auto bank = graphicBanks[(int)v[eqBands]];
+    p.equalizer.band_count = bank.size;
+    std::copy_n(v.begin() + bank.start, bank.size, p.equalizer.band_levels.begin());
     p.dynamic_eq.enable = on(dynamicEqOn);
-    p.dynamic_eq.band_count = 1;
-    p.dynamic_eq.bands[0] = { v[filterFreq], v[filterQ], v[filterGain], v[filterThreshold],
-                              v[filterAttack], v[filterRelease], (int) v[filterType] };
+    p.dynamic_eq.band_count = 1 + (int)v[dynamicBands];
+    static_assert(std::size(dynamicStart) == std::tuple_size_v<decltype(p.dynamic_eq.bands)>);
+    for (int i=0; i<(int)p.dynamic_eq.band_count; ++i)
+    {
+        const auto get = [&](Key k) { return v[dynamicKey(i,k)]; };
+        const int shape = (int)get(filterType);
+        p.dynamic_eq.bands[i] = { get(filterFreq), std::min(get(filterQ),maxFilterQ(shape)),
+                                  get(filterGain), get(filterThreshold), get(filterAttack), get(filterRelease), shape };
+    }
     p.playback_gain_control = { on(playOn), v[playStrength], v[playMax], percent(playLevel) };
-    p.lufs = { on(lufsOn), v[target], v[maxGain], 1 };
+    p.lufs = { on(lufsOn), v[target], v[maxGain], (int)v[lufsSpeed] };
     p.fet_compressor.enable = on(fetOn);
-    configureCompressor(p.fet_compressor, v[fetThreshold], v[fetRatio], v[fetAttack], v[fetRelease]);
+    configureCompressor(p.fet_compressor,v,fetKeys);
     auto& multi = p.multiband_compressor;
     multi.enable = on(triOn);
-    multi.band_count = 3;
-    multi.crossover_frequencies = { 200.0f, 4000.0f };
-    for (int i = 0; i < 3; ++i)
+    const int count = on(multiBands) ? 5 : 3;
+    multi.band_count = count;
+    for (int i = 0; i < count; ++i)
     {
-        multi.bands[i].enable = true;
-        configureCompressor(multi.bands[i], v[lowThreshold + i], v[triRatio], 10, 120);
+        if (i+1 < count) multi.crossover_frequencies[i] = crossover(v,count,i);
+        const auto keys = multiKeys[bandIndex(count,i)];
+        multi.bands[i].enable = on(keys.enabled());
+        configureCompressor(multi.bands[i],v,keys,!on(independentRatios));
     }
-    p.dynamic_system = { on(systemOn), 300, 6000, 60, 160,
+    p.dynamic_system = { on(systemOn), (int)v[xLow], (int)v[xHigh], (int)v[yLow], (int)v[yHigh],
                          percent(sideLow), percent(sideHigh), percent(strength) };
     p.speaker_correction.enable = on(speakerOn);
 
@@ -223,6 +247,9 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
                 master.output_volume = trim.skip(n);
                 engine->ApplyMasterLimiter(master);
             }
+            // Same input stage order as ViPER::Process. Their file data and
+            // five VHE kernels can be prepared independently of the main chain.
+            correction.process(frames.data(),n,values);
             engine->Process(frames, (uint32_t) n);
         }
         for (int i = 0; i < n; ++i)
@@ -243,6 +270,7 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
         }
         start += n;
     }
+    spectrum.push(buffer);
     for (int ch = 0; ch < 2; ++ch)
     {
         auto held = peaks[ch].load(std::memory_order_relaxed);
@@ -261,6 +289,8 @@ void Processor::getStateInformation(juce::MemoryBlock& data)
 {
     if (auto xml = state.copyState().createXml())
     {
+        xml->setAttribute("parameterVersion", stateVersion);
+        correction.save(*xml);
         xml->setAttribute("editorLanguage", language.load());
         copyXmlToBinary(*xml, data);
     }
@@ -268,13 +298,22 @@ void Processor::getStateInformation(juce::MemoryBlock& data)
 
 void Processor::setStateInformation(const void* data, int size)
 {
-    if (auto xml = getXmlFromBinary(data, size); xml && xml->hasTagName(state.state.getType()))
+    if (auto xml = getXmlFromBinary(data, size))
     {
+        if (!xml->hasTagName(state.state.getType()) || xml->getIntAttribute("parameterVersion") != stateVersion)
+            return;
         language.store(juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0)));
         xml->removeAttribute("editorLanguage");
+        xml->removeAttribute("parameterVersion");
+        correction.restore(*xml);
+        for (auto key : {irOn,ddcOn})
+        {
+            xml->removeAttribute(juce::String(defs[key].id)+"File");
+            xml->removeAttribute(juce::String(defs[key].id)+"Data");
+        }
         state.replaceState(juce::ValueTree::fromXml(*xml));
     }
 }
 }
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new sakura::Processor(); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new viperhost::Processor(); }

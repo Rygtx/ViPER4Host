@@ -2,15 +2,19 @@
 #include "Language.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace sakura::style
+namespace viperhost::style
 {
 using namespace juce;
 using Box = Rectangle<float>;
-inline const Colour ink(0xff492e57), muted(0xff816e8e), rim(0xffeddce9);
-inline const Colour pink(0xffed5489), purple(0xff9066dc), aqua(0xff21aa9f), peach(0xfff18657);
+inline const Colour ink(0xff3c2e50), muted(0xff716381), rim(0xffe7deee);
+inline const Colour pink(0xffe34780), purple(0xff865cda), aqua(0xff13988e), peach(0xffeb7e49);
 inline const Colour white(0xfffffefe);
 inline const std::array<Colour, 4> accents { pink, purple, aqua, peach };
+inline const Colour monitorTop(0xff48375f), monitorBottom(0xff2e263f), monitorText(0xffd7cde8);
+inline const std::array<Colour, 2> channels { Colour(0xffff85b2), Colour(0xffbca5ff) };
 inline Colour wash(Colour c, float amount = 0.12f) { return white.interpolatedWith(c, amount); }
+inline Colour solid(Colour c) { return c.interpolatedWith(ink,0.28f); }
+inline Colour accentText(Colour c) { return c.interpolatedWith(ink,c == peach ? 0.48f : 0.38f); }
 
 inline Font font(float height, bool bold = false)
 {
@@ -37,40 +41,27 @@ inline void plate(Graphics& g, Box b, float radius, Colour colour = white, Colou
 {
     if (shadow > 0)
     {
-        g.setColour(Colour(0x16643780));
+        g.setColour(Colour(0x11643780));
         g.fillRoundedRectangle(b.translated(0, shadow), radius);
     }
     g.setColour(colour);
     g.fillRoundedRectangle(b, radius);
     g.setColour(stroke);
-    g.drawRoundedRectangle(b, radius, 1.3f);
+    g.drawRoundedRectangle(b, radius, 1.1f);
+}
+
+inline void filledButton(Graphics& g, Box b, float radius, Colour c, bool over)
+{
+    const auto base = solid(c);
+    g.setGradientFill(ColourGradient(over ? base.interpolatedWith(c,0.24f) : base,b.getTopLeft(),
+                                     base.interpolatedWith(ink,0.14f),b.getBottomRight(),false));
+    g.fillRoundedRectangle(b,radius);
 }
 
 inline void line(Graphics& g, Path& p, Colour c, float pen = 2)
 {
     g.setColour(c);
     g.strokePath(p, PathStrokeType(pen, PathStrokeType::curved, PathStrokeType::rounded));
-}
-
-inline void flower(Graphics& g, float x, float y, float r, Colour c, float angle = 0)
-{
-    Path petals;
-    for (int i = 0; i < 5; ++i)
-    {
-        Path p;
-        p.startNewSubPath(0, 0);
-        p.cubicTo(-0.48f, -0.25f, -0.51f, -0.95f, -0.14f, -1.0f);
-        p.lineTo(0, -0.83f);
-        p.lineTo(0.14f, -1.0f);
-        p.cubicTo(0.51f, -0.95f, 0.48f, -0.25f, 0, 0);
-        petals.addPath(p, AffineTransform::rotation(angle + MathConstants<float>::twoPi * i / 5).scaled(r).translated(x,y));
-    }
-    g.setColour(c);
-    g.fillPath(petals);
-    g.setColour(white);
-    g.fillEllipse(x - r * 0.28f, y - r * 0.28f, r * 0.56f, r * 0.56f);
-    g.setColour(Colour(0xffffc56e));
-    g.fillEllipse(x - r * 0.16f, y - r * 0.16f, r * 0.32f, r * 0.32f);
 }
 
 inline void star(Graphics& g, float x, float y, float r, Colour c)
@@ -141,6 +132,7 @@ struct Look final : LookAndFeel_V4
         setColour(ComboBox::outlineColourId, Colours::transparentBlack);
         setColour(TooltipWindow::backgroundColourId, ink);
         setColour(TooltipWindow::textColourId, white);
+        setColour(TooltipWindow::outlineColourId, ink);
     }
 
     Font getComboBoxFont(ComboBox&) override { return font(16, true); }
@@ -153,9 +145,9 @@ struct Look final : LookAndFeel_V4
     }
     void drawComboBox(Graphics& g, int w, int h, bool over, int, int, int, int, ComboBox& box) override
     {
-        const bool hot = over || box.isMouseOver(true) || box.isPopupActive();
+        const bool hot = over || box.isMouseOver(true) || box.isPopupActive() || box.hasKeyboardFocus(true);
         auto b = box.getLocalBounds().toFloat().reduced(1.5f);
-        plate(g,b,15,hot ? wash(pink,0.09f) : wash(purple,0.045f),hot ? pink : wash(purple,0.34f),1);
+        plate(g,b,13,hot ? wash(purple,0.09f) : white,hot ? purple : rim,0);
         auto y = 0.5f*h;
         g.setColour(purple);
         g.drawEllipse(14,y-9,18,18,1.6f);
@@ -180,37 +172,48 @@ struct Look final : LookAndFeel_V4
             g.setColour(wash(highlight ? pink : purple,0.12f));
             g.fillRoundedRectangle(b,9);
         }
-        if (ticked) flower(g,b.getX()+16,b.getCentreY(),8,pink);
+        if (ticked) star(g,b.getX()+16,b.getCentreY(),8,pink);
         label(g,name,b.withTrimmedLeft(33),16,active ? ink : muted,ticked,Justification::centredLeft);
     }
     void drawRotarySlider(Graphics& g, int x, int y, int w, int h, float pos,
                           float start, float end, Slider& s) override
     {
         const float cx = x + w * 0.5f, cy = y + h * 0.5f;
-        const float radius = 0.5f * (float) std::min(w,h) - 6;
+        const float half = 0.5f * (float) std::min(w,h);
+        const bool marked = half >= 36;
+        const float radius = half - (marked ? 9.0f : 5.0f);
         const auto c = s.findColour(Slider::rotarySliderFillColourId);
+        const bool hot = s.isMouseOverOrDragging() || s.hasKeyboardFocus(false);
         const float angle = start + pos * (end - start);
-        const float thickness = juce::jlimit(4.0f, 7.0f, radius * 0.14f);
+        const float thickness = juce::jlimit(3.5f, 6.5f, radius * 0.15f);
+        const auto at = [=](float a,float d) { return Point<float>(cx + d * std::sin(a), cy - d * std::cos(a)); };
+        if (marked)
+            for (int i=0; i<=10; ++i)
+            {
+                const float a = start + i * (end-start) / 10;
+                const float d = i%5 == 0 ? 3.2f : 2.0f;
+                g.setColour(wash(c,a <= angle ? 0.78f : 0.32f));
+                g.fillEllipse(Box(d,d).withCentre(at(a,half-2.5f)));
+            }
         Path rail, value;
         rail.addCentredArc(cx,cy,radius,radius,0,start,end,true);
         value.addCentredArc(cx,cy,radius,radius,0,start,angle,true);
         line(g,rail,wash(c,0.18f),thickness);
-        if (pos > 0) line(g,value,c,thickness);
-        const float r = radius - thickness * 1.25f;
+        if (pos > 0) line(g,value,hot ? solid(c) : c,thickness);
+        const float r = radius - thickness * 1.17f;
         const Box body(cx-r, cy-r, r*2,r*2);
-        g.setColour(wash(c,0.32f));
-        g.fillEllipse(body.translated(0,2.6f));
-        g.setGradientFill(ColourGradient(white,cx,cy-r,wash(c,0.095f),cx,cy+r,false));
+        g.setColour(ink.withAlpha(0.10f));
+        g.fillEllipse(body.translated(0,2.0f));
+        g.setGradientFill(ColourGradient(white,cx,cy-r*0.55f,wash(c,0.115f),cx,cy+r,false));
         g.fillEllipse(body);
-        g.setColour(wash(c,s.isMouseOverOrDragging() ? 0.8f : 0.26f));
-        g.drawEllipse(body,1.3f);
-        const auto at = [=](float d) { return Point<float>(cx + d * std::sin(angle), cy - d * std::cos(angle)); };
-        g.setColour(c);
-        g.drawLine(Line<float>(at(r*0.42f),at(r*0.82f)), std::max(3.0f,r*0.13f));
-        g.fillEllipse(Box(5,5).withCentre(at(r*0.42f)));
-        g.fillEllipse(Box(5,5).withCentre(at(r*0.82f)));
+        g.setColour(wash(c,hot ? 0.9f : 0.36f));
+        g.drawEllipse(body,1.2f);
+        Path pointer;
+        pointer.startNewSubPath(at(angle,r*0.36f));
+        pointer.lineTo(at(angle,r*0.83f));
+        line(g,pointer,solid(c),juce::jlimit(2.6f,4.6f,r*0.16f));
         g.setColour(white);
-        g.fillEllipse(Box(thickness*0.56f,thickness*0.56f).withCentre(at(radius)));
+        g.fillEllipse(Box(thickness*0.54f,thickness*0.54f).withCentre(at(angle,radius)));
     }
     void drawLinearSlider(Graphics& g, int x, int y, int w, int h, float value,
                           float, float, Slider::SliderStyle, Slider& s) override
@@ -222,21 +225,33 @@ struct Look final : LookAndFeel_V4
         g.setColour(wash(c,0.18f));
         if (vertical) g.fillRoundedRectangle(cx-3,(float)y,6,(float)h,3);
         else g.fillRoundedRectangle((float)x,cy-3,(float)w,6,3);
+        const bool bipolar = s.getMinimum() < 0 && s.getMaximum() > 0;
+        const bool widthBand = vertical && s.getMinimum() == 0 && s.getMaximum() == 200;
+        const bool hasReference = bipolar || widthBand;
+        const float reference = s.getPositionOfValue(widthBand ? 100 : 0);
         g.setColour(c);
         if (vertical)
         {
-            const float zero = y + 0.5f*h;
-            g.fillRoundedRectangle(cx-3,std::min(zero,cy),6,std::abs(zero-cy),3);
+            const float from = hasReference ? reference : (float)(y+h);
+            g.fillRoundedRectangle(cx-3,std::min(from,cy),6,std::abs(from-cy),3);
+            if (hasReference) g.fillRoundedRectangle(cx-10,reference-1,20,2,1);
         }
         else
         {
-            const float from = s.getComponentID() == "pan" ? x+w*0.5f : (float)x;
+            const float from = bipolar && s.getMinimum() == -s.getMaximum() ? reference : (float)x;
             g.fillRoundedRectangle(std::min(from,cx),cy-3,std::abs(cx-from),6,3);
+            if (hasReference) g.fillRoundedRectangle(reference-1,cy-7,2,14,1);
         }
-        const auto thumb = Box(vertical ? 26.0f : 17.0f,17).withCentre({cx,cy});
-        plate(g,thumb,8,white,c,2);
+        const bool compact = vertical && s.getHeight() < 80;
+        const auto thumb = Box(vertical ? 24.0f : 17.0f,vertical ? (compact ? 12.0f : 15.0f) : 17.0f).withCentre({cx,cy});
+        if (s.isMouseOverOrDragging() || s.hasKeyboardFocus(false))
+        {
+            g.setColour(c.withAlpha(0.18f));
+            g.fillRoundedRectangle(thumb.expanded(3),vertical ? 7.0f : 12.0f);
+        }
+        plate(g,thumb,vertical ? 4.5f : 8.5f,white,solid(c),1.5f);
         g.setColour(c);
-        if (vertical) g.fillRoundedRectangle(cx-6,cy-1.5f,12,3,1.5f);
+        if (vertical) g.fillRoundedRectangle(cx-7,cy-1,14,2,1);
         else g.fillEllipse(cx-4,cy-4,8,8);
     }
 };
