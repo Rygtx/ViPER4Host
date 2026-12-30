@@ -4,7 +4,7 @@
 
 namespace viperhost::ui
 {
-struct CorrectionCard final : Card
+struct CorrectionCard final : Card, FileDragAndDropTarget
 {
     CorrectionCard(State& state, Correction& fx, Key k)
         : Card(state,k,k==irOn ? layers : headphones,k==irOn ? aqua : peach,{}), source(fx),
@@ -24,12 +24,39 @@ struct CorrectionCard final : Card
                 {
                     const auto file = dialog.getResult();
                     if (!safe || file==File()) return;
-                    safe->failed = !safe->source.load(safe->key,file);
-                    safe->update(safe->hz);
+                    safe->loadFile(file);
                 });
         };
         remove.onClick = [this] { source.clear(key); failed=false; update(hz); };
         update(0);
+    }
+    bool isInterestedInFileDrag(const StringArray& files) override
+    {
+        return files.size()==1 && File(files[0]).hasFileExtension(key==irOn ? "wav;irs" : "vdc;txt");
+    }
+    void fileDragEnter(const StringArray& paths,int,int) override
+    {
+        hovering = isInterestedInFileDrag(paths);
+        repaint();
+    }
+    void fileDragExit(const StringArray&) override { hovering = false; repaint(); }
+    void filesDropped(const StringArray& files,int,int) override
+    {
+        hovering = false;
+        if (isInterestedInFileDrag(files)) loadFile(File(files[0]));
+        else repaint();
+    }
+    void loadFile(const File& file)
+    {
+        failed = !source.load(key,file);
+        update(hz);
+    }
+    void paintOverChildren(Graphics& g) override
+    {
+        if (!hovering) return;
+        auto b = getLocalBounds().toFloat().reduced(4);
+        plate(g,b,16,wash(colour,0.08f).withAlpha(0.94f),colour,0);
+        label(g,tr(*this,u8"松开载入文件"),b,18,accentText(colour),true);
     }
     Action::Painter action(bool load)
     {
@@ -58,8 +85,7 @@ struct CorrectionCard final : Card
     {
         hz = rate;
         data = source.info(key);
-        remove.setEnabled(data.name.isNotEmpty());
-        remove.setAlpha(remove.isEnabled() ? 1.0f : 0.45f);
+        setAvailable(remove,data.name.isNotEmpty());
         repaint();
     }
     void resized() override
@@ -74,9 +100,9 @@ struct CorrectionCard final : Card
         Card::paint(g);
         const bool mismatch = hz>0 && (key==irOn ? data.rate && hz!=data.rate : !Correction::supportsProfile(hz));
         const String suffix = data.rate ? "  /  "+String(data.rate)+" Hz" : "";
-        label(g,data.name.isEmpty() ? tr(*this,u8"未载入文件") : data.name+suffix,
+        label(g,data.name.isEmpty() ? tr(*this,u8"将文件拖到这里或点击载入") : data.name+suffix,
               {16,57,327,32},15,ink,true);
-        const String status = failed ? tr(*this,u8"格式或数据无效") :
+        const String status = failed ? tr(*this,data.name.isEmpty() ? u8"格式或数据无效" : u8"载入失败，已保留原文件") :
             mismatch ? tr(*this,u8"采样率不匹配") : key==ddcOn ? tr(*this,u8"仅支持 44.1 / 48 kHz") : String();
         label(g,status,{14,key==ddcOn ? 163.0f : 138.0f,331,25},13,failed||mismatch ? accentText(pink) : muted,true);
         if (key==ddcOn) label(g,tr(*this,u8"未加载或采样率不匹配时直通"),{14,192,331,25},13,muted);
@@ -85,7 +111,7 @@ struct CorrectionCard final : Card
     Correction::Info data;
     Action open,remove;
     int hz = 0;
-    bool failed = false;
+    bool failed = false, hovering = false;
     std::unique_ptr<FileChooser> chooser;
 };
 }

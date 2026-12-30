@@ -1,5 +1,5 @@
 #pragma once
-#include "Controls.h"
+#include "GraphicPlot.h"
 
 namespace viperhost::ui
 {
@@ -53,120 +53,202 @@ struct BandPicker final : Component
     std::function<String(int)> describe;
 };
 
-struct GraphicCard final : Card
+// Zoom affects only editor layout. Keep both processors and their controls
+// alive so switching views preserves automation and the selected band.
+struct PlotCard : Card
 {
-    explicit GraphicCard(State& state)
-        : Card(state,eqOn,equaliser,pink,{},eqBands),
-          bank(*state.getParameter(defs[eqBands].id),[this](float v)
+    PlotCard(State& s,Key k,Icon glyph,Colour c,Key mode)
+        : Card(s,k,glyph,c,{},mode),
+          zoom(u8"展开曲线",[c](Graphics& g,Box b,bool over,bool enlarged)
           {
-              selected = roundToInt(v);
-              resized();
-              repaint();
+              g.setColour(wash(c,over || enlarged ? 0.18f : 0.08f));
+              g.fillRoundedRectangle(b.reduced(1),9);
+              const auto m = b.getCentre();
+              Path corners;
+              for (int x : {-1,1})
+                  for (int y : {-1,1})
+                  {
+                      const float a = enlarged ? 2.0f : 8.0f, z = 10-a;
+                      corners.startNewSubPath(m.x+x*z,m.y+y*a);
+                      corners.lineTo(m.x+x*a,m.y+y*a);
+                      corners.lineTo(m.x+x*a,m.y+y*z);
+                  }
+              line(g,corners,accentText(c),1.8f);
           })
     {
-        headerLimit = 213;
-        for (auto grid : graphicBanks)
-            for (int i=0; i<grid.size; ++i)
-                addChildComponent(controls.add(new Control(state,offsetKey(grid.start,i),colour)));
+        headerLimit = k==eqOn ? 230 : 183;
+        zoom.setComponentID(k==eqOn ? "zoomGraphic" : "zoomDynamic");
+        zoom.setClickingTogglesState(true);
+        zoom.setBounds(headerLimit+4,10,38,34);
+        addAndMakeVisible(zoom);
+    }
+    void translateControls() override
+    {
+        Card::translateControls();
+        updateZoomTitle();
+    }
+    void updateZoomTitle()
+    {
+        const auto title = tr(*this,zoom.getToggleState() ? u8"收起曲线" : u8"展开曲线");
+        zoom.setTitle(title);
+        zoom.setTooltip(title);
+    }
+    Action zoom;
+};
+
+struct GraphicCard final : PlotCard
+{
+    explicit GraphicCard(State& state)
+        : PlotCard(state,eqOn,equaliser,pink,eqBands), graph(state),
+          prev(u8"上一频段",arrow(style::previous)), nextBand(u8"下一频段",arrow(style::next)),
+          flat(u8"拉平",smallButton(*this,u8"拉平",colour)),
+          undo(u8"撤销",[this](Graphics& g,Box b,bool over,bool active)
+          {
+              smallButton(*this,graph.redo ? u8"重做" : u8"撤销",purple)(g,b,over,active);
+          }),
+          bank(*state.getParameter(defs[eqBands].id),[this](float v)
+          {
+              number.hideEditor(true);
+              graph.setBank(roundToInt(v));
+          })
+    {
+        addAndMakeVisible(graph);
+        addAndMakeVisible(number);
+        for (auto* item : {&prev,&nextBand,&flat,&undo}) addAndMakeVisible(item);
+        number.setComponentID("graphicValue");
+        number.setEditable(true,true);
+        number.setFont(font(15,true));
+        number.setColour(Label::textColourId,accentText(colour));
+        number.setColour(Label::textWhenEditingColourId,ink);
+        number.setColour(Label::backgroundWhenEditingColourId,white);
+        number.setColour(Label::outlineWhenEditingColourId,colour);
+        number.setJustificationType(Justification::centred);
+        number.setMouseCursor(MouseCursor::UpDownResizeCursor);
+        number.onEditorShow = [this]{ typing = graph.selected; };
+        number.onTextChange = [this]
+        {
+            const auto db = parseValue(graph.keyAt(graph.selected),number.getText());
+            if (db) graph.setGain(*db);
+            refresh();
+        };
+        number.onEditorHide = [this]
+        {
+            MessageManager::callAsync([safe=SafePointer<GraphicCard>(this)]{ if (safe) safe->refresh(); });
+        };
+        graph.onChange = [this]{ if (typing!=graph.selected) number.hideEditor(true); refresh(); };
+        graph.onType = [this]{ number.showEditor(); };
+        prev.setComponentID("graphicPrev");
+        nextBand.setComponentID("graphicNext");
+        undo.setComponentID("graphicUndo");
+        flat.setComponentID("graphicFlat");
+        prev.onClick = [this]{ graph.select(graph.selected-1); };
+        nextBand.onClick = [this]{ graph.select(graph.selected+1); };
+        flat.onClick = [this]{ graph.flatten(); };
+        undo.onClick = [this]{ graph.undo(); };
         bank.sendInitialUpdate();
+    }
+
+    Action::Painter arrow(Icon id)
+    {
+        return [id](Graphics& g, Box b, bool over, bool)
+        {
+            g.setColour(wash(pink,over ? 0.18f : 0.08f));
+            g.fillRoundedRectangle(b.reduced(1),8);
+            icon(g,id,b.withSizeKeepingCentre(17,17),accentText(pink));
+        };
+    }
+    void finishEdit() override { graph.finish(); }
+    void refresh()
+    {
+        if (!number.isBeingEdited()) number.setText(graph.value(graph.selected),dontSendNotification);
+        number.setTitle(graph.frequency(graph.selected)+"  "+tr(*this,u8"增益"));
+        graph.setDescription(number.getTitle()+"  "+graph.value(graph.selected));
+        setAvailable(prev,graph.selected>0);
+        setAvailable(nextBand,graph.selected+1<graph.grid.size);
+        setAvailable(flat,!graph.flat());
+        setAvailable(undo,graph.undoable);
+        undo.setTitle(tr(*this,graph.redo ? u8"重做" : u8"撤销"));
+        repaint();
+    }
+    void translateControls() override
+    {
+        PlotCard::translateControls();
+        graph.setTitle(tr(*this,titleOf(eqOn)));
+        for (auto* b : {&prev,&nextBand,&flat}) b->setTitle(tr(*this,b->getName()));
+        flat.setTooltip(tr(*this,u8"将当前曲线恢复到 0 dB"));
+        number.setTooltip(tr(*this,u8"上下拖动数值调节，点击输入"));
+        refresh();
     }
     void resized() override
     {
         toggle->setBounds(getWidth()-67,9,52,35);
         choices->setBounds(370,9,278,36);
-        for (const auto grid : graphicBanks)
-        {
-            const bool active = grid.start == graphicBanks[selected].start;
-            const int n = grid.size;
-            const int columns = n>15 ? (n+1)/2 : n;
-            const int h = n>15 ? 93 : 177;
-            for (int i=0; i<n; ++i)
-            {
-                auto& value = control(offsetKey(grid.start,i));
-                const int col = i%columns;
-                const int count = i<columns ? columns : n-columns;
-                const int w = getWidth()-34;
-                const int x = col*w/count;
-                value.setBounds(17+x,49+(i/columns)*h,(col+1)*w/count-x,h);
-                value.setVisible(active);
-            }
-        }
+        const int y = getHeight()-43;
+        graph.setBounds(17,52,698,y-59);
+        prev.setBounds(17,y,32,30);
+        nextBand.setBounds(136,y,32,30);
+        number.setBounds(176,y+1,92,28);
+        undo.setBounds(566,y,72,30);
+        flat.setBounds(643,y,72,30);
     }
     void paint(Graphics& g) override
     {
         Card::paint(g);
         label(g,tr(*this,u8"段数"),{302,9,64,36},14,muted,true);
-        const auto grid = graphicBanks[selected];
-        for (int i : {0,(grid.size+1)/2})
-        {
-            auto& c = control(offsetKey(grid.start,i));
-            g.setColour(wash(colour,0.32f));
-            g.drawHorizontalLine(c.getY()+c.slider.getHeight()/2,20,getWidth()-20);
-            if (grid.size<=15) break;
-            if (i==0)
-            {
-                g.setColour(rim);
-                g.drawHorizontalLine(c.getBottom(),20,getWidth()-20);
-            }
-        }
-        label(g,u8"±12 dB",{219,9,78,36},14,muted,true);
+        const auto y = (float)prev.getY();
+        label(g,graph.frequency(graph.selected),{49,y,87,30},14.5f,ink,true);
+        g.setColour(wash(colour));
+        g.fillRoundedRectangle(number.getBounds().toFloat(),8);
+        label(g,tr(*this,u8"拖点调单段，在空白处划线调多段"),{271,y,292,30},13.5f,muted);
     }
-    int selected = 0;
+    GraphicPlot graph;
+    GraphicValue number {graph};
+    int typing = -1;
+    Action prev,nextBand,flat,undo;
     ParameterAttachment bank;
 };
 
-struct DynamicCard final : Card
+struct DynamicCard final : PlotCard
 {
     explicit DynamicCard(State& state)
-        : Card(state,dynamicEqOn,pulse,purple,{},dynamicBands),
+        : PlotCard(state,dynamicEqOn,pulse,purple,dynamicBands),
           picker(10,colour,[this](int i) { showBand(i); }),
           count(*state.getParameter(defs[dynamicBands].id),[this](float v)
           {
               picker.setCount(1+roundToInt(v));
-              for (auto* plot : plots) plot->visibleBands = picker.count;
           })
     {
-        headerLimit = 231;
         addAndMakeVisible(picker);
         for (int i=0; i<10; ++i)
         {
             for (auto k : {filterFreq,filterQ,filterGain,filterThreshold,filterAttack,filterRelease})
                 addChildComponent(controls.add(new Control(state,dynamicKey(i,k),colour)));
             addChildComponent(shapes.add(new Choices(state,dynamicStart[i],colour,false)));
-            addChildComponent(plots.add(new FilterPlot(state,control(dynamicKey(i,filterFreq)).slider,
-                control(dynamicKey(i,filterGain)).slider,control(dynamicKey(i,filterQ)).slider,colour,i)));
+            plot.addBand(state,i,control(dynamicKey(i,filterFreq)).slider,control(dynamicKey(i,filterGain)).slider,
+                         control(dynamicKey(i,filterQ)).slider);
         }
-        for (int i=0; i<10; ++i)
-        {
-            auto& f = control(dynamicKey(i,filterFreq));
-            auto& a = control(dynamicKey(i,filterGain));
-            for (auto* plot : plots) plot->markers[i] = {&f.slider,&a.slider};
-            plots[i]->pick = [this](int n){ picker.select(n); };
-            for (auto* c : {&f,&a})
-                c->slider.onValueChange = [this,c]{ c->refresh(); plots[picker.selected]->repaint(); };
-        }
+        plot.pick = [this](int i){ picker.select(i); };
+        addAndMakeVisible(plot);
         count.sendInitialUpdate();
     }
+    void finishEdit() override { plot.finish(); }
     void showBand(int index)
     {
-        for (int i=0; i<plots.size(); ++i)
+        plot.show(index,picker.count);
+        for (int i=0; i<shapes.size(); ++i)
         {
             shapes[i]->setVisible(i==index);
-            plots[i]->setVisible(i==index);
             for (int j=0; j<6; ++j) controls[6*i+j]->setVisible(i==index);
         }
         repaint();
     }
     void translateControls() override
     {
-        Card::translateControls();
+        PlotCard::translateControls();
         for (auto* shape : shapes)
             for (auto* item : shape->items) item->setTitle(tr(*this,item->getName()));
-        for (auto* plot : plots)
-        {
-            plot->setTitle(tr(*this,u8"目标频响"));
-            plot->setTooltip(tr(*this,u8"拖动调节频率和增益，滚轮调节 Q 值或斜率，双击复位频率和增益"));
-        }
+        plot.setTitle(tr(*this,u8"目标频响"));
+        plot.setTooltip(tr(*this,u8"拖动调节频率和增益，滚轮调节 Q 值或斜率，双击复位频率和增益"));
         for (auto* item : picker.items) item->setTitle(tr(*this,u8"编辑频段")+" "+item->getName());
     }
     void resized() override
@@ -177,16 +259,9 @@ struct DynamicCard final : Card
         for (int i=0; i<10; ++i)
         {
             shapes[i]->setBounds(465,48,250,35);
-            plots[i]->setBounds(17,88,343,93);
-            control(dynamicKey(i,filterFreq)).setBounds(16,184,178,46);
-            control(dynamicKey(i,filterGain)).setBounds(198,184,163,46);
-            int x=365;
-            for (auto id : {filterQ,filterThreshold,filterAttack,filterRelease})
-            {
-                control(dynamicKey(i,id)).setBounds(x,89,87,137);
-                x+=87;
-            }
+            for (int j=0; j<6; ++j) controls[i*6+j]->setBounds(12+118*j,getHeight()-57,118,44);
         }
+        plot.setBounds(17,86,698,getHeight()-145);
     }
     void paint(Graphics& g) override
     {
@@ -198,7 +273,7 @@ struct DynamicCard final : Card
             label(g,tr(*this,u8"目标频响"),{(float)left,49,455.0f-left,33},13,muted,false,Justification::centredLeft);
     }
     OwnedArray<Choices> shapes;
-    OwnedArray<FilterPlot> plots;
+    FilterPlot plot;
     BandPicker picker;
     ParameterAttachment count;
 };

@@ -460,7 +460,8 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
         std::array<bool,numKeys> reached {};
         std::array<Component*,numKeys> widgets {};
         for (int i=0; i<numKeys; ++i)
-            widgets[i] = find(panel,String(defs[i].id)+(defs[i].kind==Definition::choice ? "0" : ""));
+            widgets[i] = find(panel,graphicGain((Key)i) ? "graphicPlot" :
+                                    String(defs[i].id)+(defs[i].kind==Definition::choice ? "0" : ""));
         const auto visit = [&]
         {
             layoutTests(panel);
@@ -473,6 +474,16 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
                 while (ancestor!=&panel && ancestor->isVisible()) ancestor=ancestor->getParentComponent();
                 if (ancestor!=&panel) continue;
                 auto centre = panel.getLocalPoint(w,w->getLocalBounds().getCentre());
+                if (graphicGain((Key)i))
+                {
+                    auto* graph = dynamic_cast<ui::GraphicPlot*>(w);
+                    check(graph!=nullptr,"Missing EQ plot");
+                    const int n = i-graph->grid.start;
+                    if (n<0 || n>=graph->grid.size) continue;
+                    const auto p = graph->point(n).roundToInt();
+                    check(graph->nearest((float)p.x)==n && graph->getLocalBounds().contains(p),"Unreachable node "+String(i));
+                    centre = panel.getLocalPoint(w,p);
+                }
                 auto* hit = panel.getComponentAt(centre);
                 check(hit==w || w->isParentOf(hit),"Obscured control "+String(defs[i].id));
                 reached[i]=true;
@@ -501,8 +512,8 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
                 {
                     click("editDynamic"+String(b+1));
                     visit();
-                    auto* plot = dynamic_cast<ui::FilterPlot*>(find(panel,b==0 ? String("filterPlot") : "filterPlot"+String(b+1)));
-                    check(plot && plot->isVisible() && plot->visibleBands==10,"Missing plot "+String(b+1));
+                    auto* plot = dynamic_cast<ui::FilterPlot*>(find(panel,"filterPlot"));
+                    check(plot && plot->isVisible() && plot->selected==b && plot->visibleBands==10,"Missing plot "+String(b+1));
                     set(dynamicKey(b,filterGain),b%2 ? 4 : -5);
                     set(dynamicKey(b,filterQ),8);
                     set(dynamicKey(b,filterType),b%3);
@@ -511,7 +522,8 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
                     if (b==9)
                     {
                         plot->mouseDown(pointerAt(*plot,plot->position(0)));
-                        check(!plot->isVisible() && find(panel,"filterPlot")->isVisible(),"Plot did not switch band");
+                        plot->mouseUp(pointerAt(*plot,plot->position(0)));
+                        check(plot->selected==0 && find(panel,"filterGain")->isVisible(),"Plot did not switch band");
                         check(fx.readValues()[dynamicKey(b,filterGain)]==4,"Selecting a handle changed gain");
                     }
                 }
@@ -521,13 +533,22 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
                 if (screenshots)
                 {
                     if (lang==1) snapshot(editor,"all-bands.png");
+                    auto* zoom = dynamic_cast<Button*>(find(panel,"zoomGraphic"));
+                    zoom->setToggleState(true,sendNotificationSync);
+                    snapshot(editor,"lang"+String(lang)+"-zoom-graphic.png");
+                    zoom->setToggleState(false,sendNotificationSync);
+                    zoom = dynamic_cast<Button*>(find(panel,"zoomDynamic"));
+                    zoom->setToggleState(true,sendNotificationSync);
+                    snapshot(editor,"lang"+String(lang)+"-zoom-dynamic.png");
+                    zoom->setToggleState(false,sendNotificationSync);
                     editor.setSize(798,510);
                     snapshot(editor,"lang"+String(lang)+"-small-all-bands.png");
                     editor.setSize(1064,680);
                 }
                 click("editDynamic10");
                 click("dynamicBands0");
-                check(find(panel,"filterPlot")->isVisible(),"Out-of-range band selection");
+                check(find(panel,"filterGain")->getParentComponent()->isVisible()
+                      && !find(panel,"dyn10Gain")->getParentComponent()->isVisible(),"Out-of-range band selection");
                 click("dynamicBands9");
                 click("editDynamic10");
                 check(fx.readValues()[dyn10Gain]==4,"Hidden frequency lost its value");

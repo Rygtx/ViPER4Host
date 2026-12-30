@@ -28,6 +28,23 @@ struct Action final : Button
 
 inline String titleOf(Key k) { return String::fromUTF8(defs[k].label); }
 
+inline Action::Painter smallButton(Component& owner, String title, Colour colour)
+{
+    return [&owner,title,colour](Graphics& g, Box box, bool over, bool selected)
+    {
+        const auto fill = selected ? solid(colour) : wash(colour,over ? 0.18f : 0.09f);
+        g.setColour(fill);
+        g.fillRoundedRectangle(box.reduced(1),9);
+        label(g,tr(owner,title),box,13.5f,selected ? white : accentText(colour),true);
+    };
+}
+
+inline void setAvailable(Component& c, bool available)
+{
+    c.setEnabled(available);
+    c.setAlpha(available ? 1.0f : 0.45f);
+}
+
 struct Switch final : Component
 {
     Switch(State& state, Key k, Colour colour)
@@ -73,15 +90,19 @@ struct Switch final : Component
 
 struct Control final : Component, private AsyncUpdater
 {
-    enum Type { rotary, vertical, horizontal };
+    enum Type { rotary, vertical, horizontal, compact };
     static Type typeFor(Key k)
     {
-        if (graphicGain(k) || (k >= lowWidth && k <= highWidth) || k == sideLow || k == sideHigh
-            || (k >= lowThreshold && k <= highThreshold) || k == lowMidThreshold || k == highMidThreshold || k == fetThreshold || dynamicField(k,filterThreshold))
+        if ((k>=split3a && k<=split5d) || (k>=lowWidth && k<=highWidth) || k==imageLow || k==imageHigh
+            || k==bassFreq || k==bassGain || k==monoFreq || k==monoGain || k==psyCut || k==psyIntensity
+            || k==spectrumFreq || k==exciter || k==tubeDrive || k==tubeMix || k==widen || k==depth
+            || (k>=filterFreq && k<=filterRelease) || (k>=dyn2Freq && k<=dyn10Release))
+            return compact;
+        if (k == sideLow || k == sideHigh
+            || (k >= lowThreshold && k <= highThreshold) || k == lowMidThreshold || k == highMidThreshold || k == fetThreshold)
             return vertical;
-        if (k == psyOriginal || k == irCross || k == imageLow || k == imageHigh || k == wet || k == reverbDry
-            || k == mix || k == output || k == pan || k == leftGain || k == rightGain
-            || dynamicField(k,filterFreq) || dynamicField(k,filterGain))
+        if (k == psyOriginal || k == irCross || k == wet || k == reverbDry
+            || k == mix || k == output || k == pan || k == leftGain || k == rightGain)
             return horizontal;
         return rotary;
     }
@@ -91,7 +112,10 @@ struct Control final : Component, private AsyncUpdater
         auto& d = defs[key];
         slider.setName(titleOf(k));
         slider.setComponentID(d.id);
-        slider.setSliderStyle(type == rotary ? Slider::RotaryHorizontalVerticalDrag
+        slider.compact = type==compact;
+        slider.typeValue = [this]{ number.showEditor(); };
+        slider.setSliderStyle(type == compact ? Slider::RotaryVerticalDrag
+                              : type == rotary ? Slider::RotaryHorizontalVerticalDrag
                               : type == vertical ? Slider::LinearVertical : Slider::LinearHorizontal);
         slider.setTextBoxStyle(Slider::NoTextBox,false,0,0);
         slider.setMouseDragSensitivity(170);
@@ -102,7 +126,7 @@ struct Control final : Component, private AsyncUpdater
         addAndMakeVisible(slider);
         attachment = std::make_unique<State::SliderAttachment>(state,d.id,slider);
         number.setEditable(true,true);
-        number.setColour(Label::textColourId,type == horizontal ? accentText(c) : ink);
+        number.setColour(Label::textColourId,normalText());
         number.setColour(Label::textWhenEditingColourId,ink);
         number.setColour(Label::backgroundWhenEditingColourId,wash(c));
         number.setColour(Label::outlineWhenEditingColourId,c);
@@ -113,15 +137,23 @@ struct Control final : Component, private AsyncUpdater
         number.setJustificationType(Justification::centred);
         number.setRepaintsOnMouseActivity(true);
         number.setBorderSize(BorderSize<int>(0));
-        number.setFont(font(type == rotary ? 16.5f : graphicGain(k) ? 14.0f : 15.0f,true));
-        number.setMouseCursor(MouseCursor::IBeamCursor);
+        number.setFont(font(type == rotary ? 16.5f : 15.0f,true));
+        number.setMouseCursor(MouseCursor::UpDownResizeCursor);
         number.setComponentID(String(d.id)+"Value");
         // Restore the current automated value even if the edit was cancelled or unchanged.
         number.onEditorHide = [this]{ triggerAsyncUpdate(); };
         number.onTextChange = [this,&state]
         {
             if (const auto value = parseValue(key,number.getText()); value && isEnabled())
-                setValue(state,key,std::min(*value,(float)slider.getMaximum()));
+            {
+                const auto v = std::min(*value,(float)slider.getMaximum());
+                if (key==leftGain || key==rightGain)
+                {
+                    Slider::ScopedDragNotification gesture(slider);
+                    slider.setValue(v,sendNotificationSync);
+                }
+                else setValue(state,key,v);
+            }
             refresh();
         };
         addAndMakeVisible(number);
@@ -153,11 +185,12 @@ struct Control final : Component, private AsyncUpdater
         if (mode) mode->sendInitialUpdate();
     }
     void handleAsyncUpdate() override { refresh(); }
+    Colour normalText() const { return type==compact || type==horizontal ? accentText(colour) : ink; }
     void setEmphasised(bool used)
     {
         // These values can be edited in advance even while the mode ignores them.
         slider.setAlpha(used ? 1.0f : 0.46f);
-        number.setColour(Label::textColourId,used ? (type == horizontal ? accentText(colour) : ink) : muted);
+        number.setColour(Label::textColourId,used ? normalText() : muted);
     }
     void resized() override
     {
@@ -166,6 +199,11 @@ struct Control final : Component, private AsyncUpdater
             slider.setBounds(0,22,getWidth(),getHeight()-22);
             const int fieldWidth = std::min(82,getWidth()/2);
             number.setBounds(getWidth()-fieldWidth-7,0,fieldWidth,22);
+        }
+        else if (type == compact)
+        {
+            slider.setBounds(2,0,getWidth()-4,getHeight()-23);
+            number.setBounds(4,getHeight()-23,getWidth()-8,23);
         }
         else
         {
@@ -176,12 +214,13 @@ struct Control final : Component, private AsyncUpdater
     String displayName() const
     {
         if (dynamicField(key,filterQ) && slider.getMaximum() < defs[key].max) return tr(*this,u8"斜率");
-        return tr(*this,titleOf(key));
+        const auto title = tr(*this,titleOf(key));
+        return axis.isEmpty() ? title : axis+"  "+title;
     }
     void refresh()
     {
         float v = displayedValue ? displayedValue() : (float)slider.getValue();
-        String value = graphicGain(key) ? String(v,1) : defs[key].format(v);
+        String value = defs[key].format(v);
         if (key == diffLP && v == 0) value = tr(*this,u8"关闭");
         if ((key == bassFreq || key == monoFreq) && !isEnabled()) value = tr(*this,u8"固定频点");
         if (key == pan && v != 0) value = String(v<0 ? "L " : "R ") + String(std::abs(v),0) + "%";
@@ -197,6 +236,7 @@ struct Control final : Component, private AsyncUpdater
         slider.setTooltip(isEnabled() ? name + "   " + range + "   /   " + tr(*this,u8"双击复位")
                                       : tr(*this,u8"固定频点"));
         number.setTitle(name);
+        number.setTooltip(tr(*this,u8"上下拖动数值调节，点击输入"));
         refresh();
     }
     void paint(Graphics& g) override
@@ -204,10 +244,10 @@ struct Control final : Component, private AsyncUpdater
         auto b = getLocalBounds().toFloat();
         auto name = displayName();
         const bool hot = number.isMouseOver() || number.hasKeyboardFocus(false);
-        if (isEnabled() && !number.isBeingEdited() && (hot || type == horizontal))
+        if (isEnabled() && !number.isBeingEdited() && (hot || type == horizontal || type==compact))
         {
             auto field = number.getBounds().toFloat().reduced(0.5f);
-            if (type != horizontal)
+            if (type != horizontal && type != compact)
                 field = field.withSizeKeepingCentre(std::min(88.0f,field.getWidth()),field.getHeight());
             g.setColour(wash(colour,hot ? 0.16f : 0.09f));
             g.fillRoundedRectangle(field,6);
@@ -219,18 +259,21 @@ struct Control final : Component, private AsyncUpdater
         }
         if (type == horizontal)
             label(g,name,{7,0,(float)number.getX()-8,22},getWidth() < 200 ? 13.5f : 15.0f,ink,true,Justification::centredLeft);
+        else if (type==compact)
+            label(g,name,slider.getBounds().toFloat(),13.5f,isEnabled() ? ink : muted,true);
         else
             label(g,name,b.removeFromBottom(20),14.5f,muted,true);
     }
 
     std::function<float()> displayedValue;
-    Label number;
+    String axis;
     Key key;
     Type type;
     ParameterSlider slider;
     Colour colour;
     std::unique_ptr<State::SliderAttachment> attachment;
     std::unique_ptr<ParameterAttachment> mode;
+    ValueLabel number {slider};
 };
 
 struct Choices final : Component
@@ -387,6 +430,16 @@ struct Card : Component
         for (auto* value : controls) value->translateControl();
     }
     bool compactBass() const { return key==bassOn || key==monoOn || key==psyOn; }
+    void visibilityChanged() override
+    {
+        if (!isVisible()) finishAllEdits();
+    }
+    void finishAllEdits()
+    {
+        for (auto* c : controls) c->number.drag.end();
+        finishEdit();
+    }
+    virtual void finishEdit() {}
     float titleSize() const { return compactBass() ? 16.5f : 18.5f; }
     int titleLeft() const { return compactBass() ? 15 : 62; }
     int titleRight() const
@@ -396,22 +449,6 @@ struct Card : Component
     void resized() override
     {
         if (toggle) toggle->setBounds(getWidth()-(compactBass() ? 59 : 67),11,52,35);
-        if (compactBass())
-        {
-            controls[0]->setBounds(8,53,110,107);
-            controls[1]->setBounds(118,53,110,107);
-            if (ramp)
-            {
-                choices->setBounds(6,168,getWidth()-12,40);
-                ramp->setBounds((getWidth()-138)/2,215,138,36);
-            }
-            else
-            {
-                control(psyOriginal).setBounds(10,164,getWidth()-20,46);
-                choices->setBounds(70,215,getWidth()-82,36);
-            }
-            return;
-        }
         if (choices)
         {
             if (key == vheOn) choices->setBounds(50,91,getWidth()-100,58);
@@ -419,7 +456,7 @@ struct Card : Component
             else if (controls.isEmpty()) choices->setBounds(20,80,getWidth()-40,98);
             else choices->setBounds(20,getHeight()-55,getWidth()-40,36);
         }
-        if (key == imageOn || key == reverbOn)
+        if (key == reverbOn)
         {
             const int bottomRow = getHeight()-65;
             for (int i=0; i<3; ++i)

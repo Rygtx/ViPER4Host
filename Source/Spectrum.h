@@ -5,7 +5,7 @@
 
 namespace viperhost::ui
 {
-class Spectrum final : public juce::Component
+class Spectrum final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit Spectrum(SpectrumTap& source) : tap(source)
@@ -22,6 +22,7 @@ public:
     static float frequency(float column) { return 20.0f*std::exp2(column*(std::log2(1000.0f)/width)); }
     static float columnFor(float hz) { return width*std::log2(hz/20.0f)/std::log2(1000.0f); }
     float levelAt(int ch, int column) const { return levels[ch][column]; }
+    int selectedColumn() const { return cursor; }
 
     // Called from the editor timer. All windowing, FFT work and decay live here.
     void update(int sampleRate)
@@ -65,7 +66,7 @@ public:
     {
         using namespace style;
         label(g,tr(*this,u8"实时频谱"),{3,0,151,30},17,white,true,Justification::centredLeft);
-        label(g,"Hz  /  dBFS",{154,0,81,30},13,monitorText,true,Justification::centredRight);
+        label(g,pinned ? tr(*this,u8"已锁定") : "Hz  /  dBFS",{154,0,81,30},13,pinned ? channels[0] : monitorText,true,Justification::centredRight);
         g.setColour(Colour(0x5019142b));
         g.fillRoundedRectangle(0,37,238,164,12);
         for (int db : {0,-20,-40,-60,-80})
@@ -139,11 +140,26 @@ public:
         }
     }
 
-    void mouseMove(const juce::MouseEvent& e) override
+    int columnAt(const juce::MouseEvent& e) const
     {
-        const int index = e.position.y>=top && e.position.y<=bottom
+        return e.position.y>=top && e.position.y<=bottom
                        && e.position.x>=left && e.position.x<=left+width
                         ? juce::roundToInt(e.position.x-left) : -1;
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!e.mods.isLeftButtonDown() || e.getNumberOfClicks()!=1) return;
+        const auto index = columnAt(e);
+        if (!pinned && index<0) return;
+        pinned = !pinned;
+        cursor = index;
+        setMouseCursor(pinned ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (pinned) return;
+        const int index = columnAt(e);
         if (cursor == index) return;
         cursor = index;
         setMouseCursor(cursor>=0 ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
@@ -151,12 +167,14 @@ public:
     }
     void mouseExit(const juce::MouseEvent&) override
     {
+        if (pinned) return;
         cursor = -1;
         setMouseCursor(juce::MouseCursor::NormalCursor);
         repaint();
     }
 
 private:
+    bool pinned = false;
     static constexpr float left = 31, top = 51, bottom = 174;
     static float yFor(float db) { return top+(bottom-top)*(db/floorDb); }
 

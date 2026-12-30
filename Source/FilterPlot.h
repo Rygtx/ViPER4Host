@@ -31,87 +31,104 @@ struct FilterResponse
     double radians, centre, a, damping;
 };
 
+// A single canvas keeps mouse capture when a drag starts on another band.
 struct FilterPlot final : juce::Component, juce::SettableTooltipClient, private juce::Slider::Listener
 {
-    FilterPlot(State& state, ParameterSlider& frequency, ParameterSlider& gain, ParameterSlider& resonance,
-               juce::Colour accent, int band = 0)
-        : freq(frequency), level(gain), q(resonance), colour(accent),
-          mode(*state.getParameter(defs[dynamicStart[band]].id), [this](float v) { shape = juce::roundToInt(v); repaint(); })
+    struct Marker
     {
-        setComponentID(band == 0 ? juce::String("filterPlot") : "filterPlot" + juce::String(band+1));
+        ParameterSlider *frequency, *gain, *q;
+        int shape = 0;
+    };
+    FilterPlot()
+    {
+        setComponentID("filterPlot");
         setMouseCursor(juce::MouseCursor::CrosshairCursor);
-        for (auto* s : {&freq,&level,&q}) s->addListener(this);
-        mode.sendInitialUpdate();
     }
-
     ~FilterPlot() override
     {
-        for (auto* s : {&freq,&level,&q}) s->removeListener(this);
+        finish();
+        for (auto& m : markers)
+            for (auto* s : {m.frequency,m.gain,m.q}) if (s) s->removeListener(this);
     }
-
+    void addBand(State& state, int i, ParameterSlider& frequency, ParameterSlider& level, ParameterSlider& q)
+    {
+        markers[i] = {&frequency,&level,&q};
+        for (auto* s : {&frequency,&level,&q}) s->addListener(this);
+        modes.add(new juce::ParameterAttachment(*state.getParameter(defs[dynamicStart[i]].id),
+            [this,i](float v){ markers[i].shape = juce::roundToInt(v); repaint(); }))->sendInitialUpdate();
+    }
     void setRate(int rate)
     {
         sampleRate = rate >= 44100 && rate <= 192000 ? rate : 48000;
         repaint();
     }
-
+    void show(int index, int count)
+    {
+        if (selected!=index || visibleBands!=count) finish();
+        selected = index;
+        visibleBands = count;
+        hover = -1;
+        repaint();
+    }
     style::Box plot() const
     {
-        return getLocalBounds().toFloat().withTrimmedLeft(32).withTrimmedRight(17)
-                                         .withTrimmedTop(11).withTrimmedBottom(24);
+        return getLocalBounds().toFloat().withTrimmedLeft(42).withTrimmedRight(24)
+                                         .withTrimmedTop(11).withTrimmedBottom(22);
     }
-
     float xFor(double hz) const
     {
-        return plot().getX() + plot().getWidth() * (float)freq.valueToProportionOfLength(hz);
+        return plot().getX() + plot().getWidth() * (float)markers[0].frequency->valueToProportionOfLength(hz);
     }
-
     float yFor(double db) const
     {
-        return plot().getBottom() - plot().getHeight() * (float)level.valueToProportionOfLength(db);
+        return plot().getBottom() - plot().getHeight() * (float)markers[0].gain->valueToProportionOfLength(db);
     }
-
-    // Each plot still edits only its own three sliders. Ghost handles point
-    // at other active bands and select them without sending a host gesture.
-    struct Marker { ParameterSlider* frequency; ParameterSlider* gain; };
-    std::array<Marker,10> markers {};
-    int visibleBands = 1;
-    std::function<void(int)> pick;
     juce::Point<float> position(int i) const
     {
         const auto& m = markers[i];
         return {xFor(m.frequency->getValue()),yFor(m.gain->getValue())};
     }
-
+    int nodeAt(juce::Point<float> p) const
+    {
+        int result = -1;
+        float best = 10;
+        for (int i=0; i<visibleBands; ++i)
+        {
+            const float d = p.getDistanceFrom(position(i));
+            if (d<best || (d==best && i==selected)) { result=i; best=d; }
+        }
+        return result;
+    }
     void paint(juce::Graphics& g) override
     {
         using namespace style;
         const auto b = plot();
-        g.setColour(wash(colour,0.065f));
-        g.fillRoundedRectangle(getLocalBounds().toFloat(),13);
-        for (int db : {-12,0,12})
+        g.setColour(wash(purple,0.06f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(),12);
+        for (int db : {-12,-6,0,6,12})
         {
+            if (std::abs(db)==6 && b.getHeight()<100) continue;
             const float y = yFor(db);
-            g.setColour(wash(colour,db == 0 ? 0.38f : 0.17f));
+            g.setColour(wash(purple,db == 0 ? 0.38f : 0.17f));
             g.drawLine(b.getX(),y,b.getRight(),y);
-            label(g,db > 0 ? "+12" : String(db),{1,y-9,28,18},13,muted);
+            label(g,db==0 ? "0 dB" : (db>0 ? "+" : "")+String(db),{1,y-9,36,18},13,muted);
         }
-        for (int hz : {20,100,1000,10000,20000})
+        for (int hz : {20,50,100,200,500,1000,2000,5000,10000,20000})
         {
             const float x = xFor(hz);
-            g.setColour(wash(colour,0.17f));
+            g.setColour(wash(purple,0.15f));
             g.drawLine(x,b.getY(),x,b.getBottom());
-            label(g,hz < 1000 ? String(hz) : String(hz/1000)+"k",{x-15,b.getBottom()+3,30,19},13,muted);
+            label(g,hz < 1000 ? String(hz) : String(hz/1000)+"k",{x-16,b.getBottom()+2,32,19},13,muted);
         }
-        const FilterResponse response(shape,sampleRate,freq.getValue(),level.getValue(),q.getValue());
+        const auto& m = markers[selected];
+        const FilterResponse response(m.shape,sampleRate,m.frequency->getValue(),m.gain->getValue(),m.q->getValue());
         Path curve, overflow;
         bool outside = false;
         for (int i = 0; i <= (int)b.getWidth(); ++i)
         {
-            const double hz = freq.proportionOfLengthToValue(i / (double)b.getWidth());
+            const double hz = m.frequency->proportionOfLengthToValue(i / (double)b.getWidth());
             const auto db = response.decibels(hz);
             const float y = yFor(jlimit(-12.0,12.0,db));
-            // A resonant shelf can extend beyond the editable gain scale.
             const bool clipped = std::abs(db) > 12.001;
             if (clipped)
             {
@@ -125,92 +142,99 @@ struct FilterPlot final : juce::Component, juce::SettableTooltipClient, private 
         area.lineTo(b.getRight(),yFor(0));
         area.lineTo(b.getX(),yFor(0));
         area.closeSubPath();
-        g.setColour(colour.withAlpha(0.15f));
+        g.setColour(purple.withAlpha(0.15f));
         g.fillPath(area);
-        line(g,curve,solid(colour),2.2f);
+        line(g,curve,solid(purple),2.2f);
         if (!overflow.isEmpty()) line(g,overflow,peach,3.0f);
-        for (int i=0; i<visibleBands; ++i)
-            if (markers[i].frequency && markers[i].frequency!=&freq)
-            {
-                const auto ghost = Box(10,10).withCentre(position(i));
-                g.setColour(white);
-                g.fillEllipse(ghost);
-                g.setColour(colour.withAlpha(0.78f));
-                g.drawEllipse(ghost,1.7f);
-            }
-        const Point<float> point {xFor(freq.getValue()), yFor(level.getValue())};
-        g.setColour(colour.withAlpha(0.38f));
-        g.drawLine(point.x,b.getY(),point.x,b.getBottom());
-        g.drawLine(b.getX(),point.y,b.getRight(),point.y);
-        const auto dot = Box(13,13).withCentre(point);
-        g.setColour(colour.withAlpha(0.16f));
-        g.fillEllipse(dot.expanded(4));
-        g.setColour(solid(colour));
-        g.fillEllipse(dot);
-        g.setColour(white);
-        g.drawEllipse(dot,1.6f);
-        g.fillEllipse(dot.reduced(4));
-    }
-
-    void mouseDown(const juce::MouseEvent& e) override
-    {
-        if (!e.mods.isLeftButtonDown() || e.getNumberOfClicks() != 1) return;
-        const juce::Point<float> point {xFor(freq.getValue()),yFor(level.getValue())};
-        if (pick && e.position.getDistanceFrom(point)>9)
-            for (int i=0; i<visibleBands; ++i)
-                if (markers[i].frequency!=&freq && e.position.getDistanceFrom(position(i))<=7)
-                {
-                    pick(i);
-                    return;
-                }
-        offset = e.position.getDistanceFrom(point) <= 9 ? point - e.position : juce::Point<float>();
-        xGesture.emplace(freq);
-        yGesture.emplace(level);
-    }
-
-    void mouseDrag(const juce::MouseEvent& e) override
-    {
-        if (!xGesture) return;
-        const auto b = plot();
-        const auto p = b.getConstrainedPoint(e.position + offset);
-        freq.setValue(freq.proportionOfLengthToValue((p.x-b.getX())/b.getWidth()),juce::sendNotificationSync);
-        level.setValue(level.proportionOfLengthToValue((b.getBottom()-p.y)/b.getHeight()),juce::sendNotificationSync);
-    }
-
-    void mouseUp(const juce::MouseEvent&) override
-    {
-        yGesture.reset();
-        xGesture.reset();
-    }
-
-    void visibilityChanged() override
-    {
-        if (!isShowing()) { yGesture.reset(); xGesture.reset(); }
-    }
-
-    void mouseDoubleClick(const juce::MouseEvent& e) override
-    {
-        if (!e.mods.isLeftButtonDown()) return;
-        for (auto* s : {&freq,&level})
+        const auto p = position(selected);
+        g.setColour(purple.withAlpha(0.38f));
+        g.drawLine(p.x,b.getY(),p.x,b.getBottom());
+        for (int j=1; j<=visibleBands; ++j)
         {
-            juce::Slider::ScopedDragNotification gesture(*s);
-            s->setValue(s->getDoubleClickReturnValue(),juce::sendNotificationSync);
+            const int i = (selected+j)%visibleBands;
+            const bool active = i==selected;
+            const float d = active || hover==i ? 14.0f : 11.0f;
+            const auto dot = Box(d,d).withCentre(position(i));
+            if (active || hover==i)
+            {
+                g.setColour(purple.withAlpha(0.16f));
+                g.fillEllipse(dot.expanded(4));
+            }
+            g.setColour(active ? solid(purple) : white);
+            g.fillEllipse(dot);
+            g.setColour(active ? white : purple);
+            g.drawEllipse(dot,1.7f);
+            if (active) g.fillEllipse(dot.reduced(4));
+        }
+        if (hover>=0 && !xDrag.axis)
+        {
+            auto pt = position(hover);
+            const auto bubble = Box(jlimit(3.0f,(float)getWidth()-163,pt.x-80),
+                                    pt.y>b.getCentreY() ? pt.y-34 : pt.y+10,160,23);
+            g.setColour(ink);
+            g.fillRoundedRectangle(bubble,8);
+            label(g,"#"+String(hover+1)+"   "+defs[filterFreq].format((float)markers[hover].frequency->getValue())
+                     +"   "+defs[filterGain].format((float)markers[hover].gain->getValue()),bubble,13,white,true);
         }
     }
 
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const int i = nodeAt(e.position);
+        if (i!=hover) { hover=i; repaint(); }
+    }
+    void mouseExit(const juce::MouseEvent&) override { hover=-1; repaint(); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!e.mods.isLeftButtonDown() || e.getNumberOfClicks()!=1) return;
+        const int hit = nodeAt(e.position);
+        if (hit>=0 && hit!=selected) pick(hit);
+        auto& m = markers[selected];
+        fine = e.mods.isShiftDown();
+        relative = fine || hit>=0;
+        start = e.position;
+        xDrag.begin(*m.frequency);
+        yDrag.begin(*m.gain);
+        hover=-1;
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!xDrag.axis) return;
+        const auto b = plot();
+        const auto delta = (e.position-start)*(fine ? 0.15f : 1.0f);
+        xDrag.move(relative ? xDrag.start+delta.x/b.getWidth() : (e.position.x-b.getX())/b.getWidth());
+        yDrag.move(relative ? yDrag.start-delta.y/b.getHeight() : (b.getBottom()-e.position.y)/b.getHeight());
+    }
+    void finish() { xDrag.end(); yDrag.end(); }
+    void mouseUp(const juce::MouseEvent&) override { finish(); }
+    void visibilityChanged() override { if (!isShowing()) { finish(); hover=-1; } }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (!e.mods.isLeftButtonDown()) return;
+        finish();
+        const int hit = nodeAt(e.position);
+        if (hit>=0 && hit!=selected) pick(hit);
+        markers[selected].frequency->resetValue();
+        markers[selected].gain->resetValue();
+    }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        if (wheel.deltaY != 0 && !e.mods.isAnyMouseButtonDown())
-            q.nudge((wheel.deltaY > 0) != wheel.isReversed ? 1 : -1);
+        if (wheel.deltaY==0 || e.mods.isAnyMouseButtonDown()) return;
+        const int hit = nodeAt(e.position);
+        if (hit>=0 && hit!=selected) pick(hit);
+        markers[selected].q->nudge((wheel.deltaY > 0) != wheel.isReversed ? 1 : -1);
     }
 
+    int selected = 0, visibleBands = 1;
+    std::function<void(int)> pick;
 private:
     void sliderValueChanged(juce::Slider*) override { repaint(); }
-    ParameterSlider &freq, &level, &q;
-    juce::Colour colour;
-    int sampleRate = 48000, shape = 0;
-    juce::ParameterAttachment mode;
-    juce::Point<float> offset;
-    std::optional<juce::Slider::ScopedDragNotification> xGesture, yGesture;
+    std::array<Marker,10> markers {};
+    juce::OwnedArray<juce::ParameterAttachment> modes;
+    int sampleRate = 48000, hover = -1;
+    juce::Point<float> start;
+    bool fine = false, relative = false;
+    AxisDrag xDrag, yDrag;
 };
 }

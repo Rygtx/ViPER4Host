@@ -1,6 +1,8 @@
 #include "Editor.h"
+#include "ChannelCard.h"
 #include "CompressionCards.h"
 #include "CorrectionCard.h"
+#include "PadCard.h"
 #include "Spectrum.h"
 
 namespace viperhost
@@ -11,7 +13,7 @@ namespace
 constexpr int panelW = 1064, panelH = 680;
 constexpr int column = 312, rackWidth = 732;
 
-void drawBackdrop(Graphics& g, int language)
+void drawBackdrop(Graphics& g, int language, const String& hint)
 {
     g.setGradientFill(ColourGradient(Colour(0xfffff1f6), 40,80, Colour(0xfff0edfc), 1024,665,false));
     g.fillAll();
@@ -47,7 +49,7 @@ void drawBackdrop(Graphics& g, int language)
     icon(g,equaliser,{40,471,20,20},purple);
     label(g,translate(language,u8"主控"),{69,464,200,34},18.5f,ink,true,Justification::centredLeft);
     label(g,"ViPERDSP    /    ViPER4Host    " JucePlugin_VersionString, {20,650,274,27},13,muted,true);
-    label(g,translate(language,u8"点击数值输入，Shift + 滚轮微调，双击复位"),{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
+    label(g,translate(language,hint),{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
 }
 
 struct Meters final : Component
@@ -96,6 +98,12 @@ struct Editor::Panel final : Component, private Timer
         OwnedArray<Card> cards[2];
         OwnedArray<Action> subTabs;
         int selected = 0;
+        bool enabled(int section) const
+        {
+            for (auto* card : cards[section])
+                if (card->toggle && card->toggle->button.getToggleState()) return true;
+            return false;
+        }
     };
 
     explicit Panel(Processor& p)
@@ -128,7 +136,7 @@ struct Editor::Panel final : Component, private Timer
         static_assert(std::size(names)==pageCount && std::size(glyphs)==pageCount);
         for (int i = 0; i < pageCount; ++i)
         {
-            auto* tab = tabs.add(new Action(names[i], [this,name=names[i],id=glyphs[i]](Graphics& g,Box b,bool over,bool active)
+            auto* tab = tabs.add(new Action(names[i], [this,i,name=names[i],id=glyphs[i]](Graphics& g,Box b,bool over,bool active)
             {
                 if (active)
                     filledButton(g,b.reduced(1),12,pink,over);
@@ -142,6 +150,11 @@ struct Editor::Panel final : Component, private Timer
                 const float x = b.getCentreX() - tabContentWidth(title)*0.5f;
                 icon(g,id,{x,b.getCentreY()-9,18,18},col);
                 label(g,title,b.withLeft(x+23),tabSize(),col,true,Justification::centredLeft);
+                if (!active && (pages[i].enabled(0) || pages[i].enabled(1)))
+                {
+                    g.setColour(pink);
+                    g.fillEllipse(b.getRight()-10,5,6,6);
+                }
             }));
             tab->setComponentID("tab" + String(i));
             tab->setToggleable(true);
@@ -152,7 +165,7 @@ struct Editor::Panel final : Component, private Timer
         {
             auto& group = pages[page].subTabs;
             const int index = group.size();
-            auto* button = group.add(new Action(name,[this,name,glyph](Graphics& g,Box b,bool over,bool selected)
+            auto* button = group.add(new Action(name,[this,name,glyph,page,index](Graphics& g,Box b,bool over,bool selected)
             {
                 const auto col = selected ? solid(purple) : over ? ink : muted;
                 const auto title = tr(*this,name);
@@ -161,6 +174,11 @@ struct Editor::Panel final : Component, private Timer
                       selected ? wash(purple,0.65f) : rim,selected ? 1.5f : 0);
                 icon(g,glyph,{x,b.getCentreY()-9,18,18},col);
                 label(g,title,b.withLeft(x+23),15,col,true,Justification::centredLeft);
+                if (!selected && pages[page].enabled(index))
+                {
+                    g.setColour(purple);
+                    g.fillEllipse(b.getRight()-19,b.getCentreY()-3,6,6);
+                }
             }));
             button->setComponentID(id);
             button->setToggleable(true);
@@ -181,6 +199,13 @@ struct Editor::Panel final : Component, private Timer
         {
             addChildComponent(pages[page].cards[section].add(card));
             card->setBounds(bounds);
+            if (card->toggle)
+                card->toggle->button.onClick = [this,page,card]
+                {
+                    card->repaint();
+                    tabs[page]->repaint();
+                    for (auto* t : pages[page].subTabs) t->repaint();
+                };
         };
         auto grid = [](int slot, int top=157)
         {
@@ -191,7 +216,9 @@ struct Editor::Panel final : Component, private Timer
                        Key mode = numKeys, String note = {})
         {
             const int n = pages[page].cards[0].size();
-            auto* card = new Card(p.state,key,glyph,accents[n],knobs,mode,note);
+            const bool pad = key==spectrumOn || key==tubeOn || key==bassOn || key==monoOn || key==psyOn || key==fieldOn;
+            auto* card = pad ? new PadCard(p.state,key,glyph,accents[n],knobs,mode)
+                             : new Card(p.state,key,glyph,accents[n],knobs,mode,note);
             auto bounds = grid(n,page==spacePage ? 201 : 157);
             if (page==bassPage)
                 bounds = n<3 ? Rectangle<int>(column+248*n,157,236,267) : Rectangle<int>(column,437,rackWidth,215);
@@ -207,13 +234,20 @@ struct Editor::Panel final : Component, private Timer
         add(bassPage,psyOn,heart,{psyCut,psyIntensity,psyOriginal},psyOrder);
         add(bassPage,systemOn,wave,{strength,sideLow,sideHigh,xLow,xHigh,yLow,yHigh});
 
-        place(eqPage,new GraphicCard(p.state),{column,157,rackWidth,245});
+        graphicCard = new GraphicCard(p.state);
+        place(eqPage,graphicCard,{column,157,rackWidth,245});
         dynamicCard = new DynamicCard(p.state);
         place(eqPage,dynamicCard,{column,410,rackWidth,242});
+        for (auto* card : std::array<PlotCard*,2>{graphicCard,dynamicCard})
+            card->zoom.onClick = [this,card]
+            {
+                card->updateZoomTitle();
+                showPage(eqPage);
+            };
 
-        add(spacePage,fieldOn,space,{widen,centre,depth});
+        add(spacePage,fieldOn,space,{widen,depth,centre});
         add(spacePage,diffOn,style::clock,{delayMs,diffWet,diffLP},diffSide);
-        add(spacePage,imageOn,layers,{lowWidth,midWidth,highWidth,imageLow,imageHigh});
+        place(spacePage,new ImagerCard(p.state),grid(2,201));
         add(spacePage,reverbOn,reverb,{room,damp,width,wet,reverbDry});
         vheCard = new Card(p.state,vheOn,headphones,pink,{},vheLevel,u8"仅支持 44.1 / 48 kHz");
         place(spacePage,vheCard,{column,201,rackWidth,219},1);
@@ -230,7 +264,7 @@ struct Editor::Panel final : Component, private Timer
 
         add(outputPage,playOn,note,{playStrength,playMax,playLevel});
         add(outputPage,lufsOn,level,{target,maxGain},lufsSpeed);
-        add(outputPage,channelOn,headphones,{leftGain,rightGain,pan});
+        place(outputPage,new ChannelCard(p.state),grid(2));
         add(outputPage,ceiling,shield,{ceiling});
 
         translateEditor();
@@ -247,6 +281,8 @@ struct Editor::Panel final : Component, private Timer
 
     void showPage(int index)
     {
+        currentPage = index;
+        repaint(column,652,rackWidth,28);
         for (int i = 0; i < tabs.size(); ++i)
         {
             tabs[i]->setToggleState(i==index,dontSendNotification);
@@ -258,8 +294,27 @@ struct Editor::Panel final : Component, private Timer
             }
             for (int j=0; j<2; ++j)
                 for (auto* card : page.cards[j])
-                    card->setVisible(i==index && j==page.selected);
+                {
+                    const bool hidden = (card==graphicCard && dynamicCard->zoom.getToggleState())
+                                     || (card==dynamicCard && graphicCard->zoom.getToggleState());
+                    card->setVisible(i==index && j==page.selected && !hidden);
+                }
         }
+        const Rectangle<int> full {column,157,rackWidth,495};
+        graphicCard->setBounds(graphicCard->zoom.getToggleState() ? full : full.withHeight(245));
+        dynamicCard->setBounds(dynamicCard->zoom.getToggleState() ? full : full.withTop(410));
+    }
+
+    bool keyPressed(const KeyPress& key) override
+    {
+        if (key==KeyPress::escapeKey && currentPage==eqPage)
+            for (auto* card : std::array<PlotCard*,2>{graphicCard,dynamicCard})
+                if (card->zoom.getToggleState())
+                {
+                    card->zoom.setToggleState(false,sendNotificationSync);
+                    return true;
+                }
+        return false;
     }
 
     float tabSize() const { return look.language == 0 ? 16.5f : 14.5f; }
@@ -274,6 +329,7 @@ struct Editor::Panel final : Component, private Timer
         languages.setSelectedId(look.language+1,dontSendNotification);
         languages.setTitle(tr(*this,u8"语言"));
         spectrum.setTitle(tr(*this,u8"实时频谱"));
+        spectrum.setTooltip(tr(*this,u8"点击锁定频点，再点一次解锁"));
         global.button.setTitle(tr(*this,u8"旁路"));
         global.button.setTooltip(tr(*this,u8"效果开关"));
         // Keep the same icon and text gap in every language. Share unused space evenly.
@@ -320,14 +376,28 @@ struct Editor::Panel final : Component, private Timer
         if (rate != hz)
         {
             rate = hz;
-            for (auto* plot : dynamicCard->plots) plot->setRate(rate);
+            dynamicCard->plot.setRate(rate);
             repaint(column,15,280,44);
         }
     }
 
+    String hint() const
+    {
+        if (currentPage==eqPage) return u8"滚轮调增益或 Q 值，Shift 拖动微调，双击节点复位";
+        if (currentPage==tonePage || currentPage==bassPage)
+            return u8"横向调 X，纵向调 Y，Shift 拖动微调，点击数值输入";
+        if (currentPage==spacePage && pages[spacePage].selected==0)
+            return u8"上下拖动调宽度，左右拖动分界调分频";
+        if (currentPage==compressionPage)
+            return pages[compressionPage].selected ? u8"拖动分界调分频，点击色块编辑该段"
+                                                   : u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比";
+        if (currentPage==correctionPage) return u8"将文件拖入对应卡片，再打开开关试听";
+        return u8"上下拖动数值调节，点击输入";
+    }
+
     void paint(Graphics& g) override
     {
-        drawBackdrop(g,look.language);
+        drawBackdrop(g,look.language,hint());
         const bool valid = Processor::supportsRate(rate);
         icon(g,headphones,{column+4,27,20,20},valid ? purple : muted);
         String status = rate == 0 ? tr(*this,u8"等待音频设备") : String(rate) + " Hz   /   "
@@ -342,11 +412,12 @@ struct Editor::Panel final : Component, private Timer
     Switch global;
     Control blend, volume;
     ComboBox languages;
-    int rate = 0;
+    int rate = 0, currentPage = tonePage;
     unsigned fileRevision = 0;
     OwnedArray<Action> tabs;
     PageContent pages[pageCount];
     Card* vheCard = nullptr;
+    GraphicCard* graphicCard = nullptr;
     DynamicCard* dynamicCard = nullptr;
     TooltipWindow tips { this, 750 };
 };

@@ -1,5 +1,7 @@
 #pragma once
 #include "EqualizerCards.h"
+#include "CrossoverPlot.h"
+#include "CompressionPlot.h"
 
 namespace viperhost::ui
 {
@@ -22,6 +24,16 @@ struct CompressionCard final : Card
             observe(state,id);
         }
         if (band>=0) observe(state,independentRatios);
+        else
+        {
+            graph = std::make_unique<CompressionPlot>(*this);
+            addAndMakeVisible(*graph);
+            for (auto k : {fetThreshold,fetRatio,fetSlope,fetKnee})
+            {
+                auto& c = control(k);
+                c.slider.onValueChange = [this,&c]{ c.refresh(); graph->repaint(); };
+            }
+        }
         for (auto* attachment : links) attachment->sendInitialUpdate();
     }
     void observe(State& state, Key id)
@@ -35,6 +47,7 @@ struct CompressionCard final : Card
             control(ids.ratio).setVisible(!raw);
             control(ids.field(fetSlope)).setVisible(raw);
             const bool knee = active(fetKneeAuto), gain = active(fetGainAuto);
+            if (graph) graph->setMode(knee,raw);
             const bool attack = active(fetAttackAuto), release = active(fetReleaseAuto);
             // Keep inactive settings editable so they can be prepared before switching.
             control(ids.ratio).setEmphasised(!linked && !knee);
@@ -56,19 +69,31 @@ struct CompressionCard final : Card
     void resized() override
     {
         toggle->setBounds(getWidth()-67,9,52,35);
-        const int h = (getHeight()-96)/2;
+        const int h = graph ? 212 : (getHeight()-96)/2;
+        if (graph) graph->setBounds(18,53,315,202);
         for (int i=0; i<6; ++i)
         {
-            controls[i]->setBounds(12+118*i,49,118,h);
+            if (graph)
+            {
+                const int slots[] {0,1,3,4,2,5};
+                const int slot = slots[i];
+                controls[i]->setBounds(342+125*(slot%3),49+106*(slot/3),125,103);
+            }
+            else controls[i]->setBounds(12+118*i,49,118,h);
             switches[i]->setBounds(10+119*i,50+h,114,32);
         }
         controls.getLast()->setBounds(controls[1]->getBounds());
         for (int i=0; i<5; ++i)
-            controls[6+i]->setBounds(16+140*i,87+h,140,h);
+            controls[6+i]->setBounds(16+140*i,87+h,140,getHeight()-96-h);
     }
     void translateControls() override
     {
         Card::translateControls();
+        if (graph)
+        {
+            graph->setTitle(tr(*this,u8"输入与输出 · 补偿前"));
+            graph->setTooltip(tr(*this,u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比"));
+        }
         for (auto* sw : switches)
         {
             const auto text = tr(*this,sw->button.getName());
@@ -87,7 +112,9 @@ struct CompressionCard final : Card
             g.drawVerticalLine(switches[i]->getX()-3,switches[i]->getY()+7,switches[i]->getBottom()-7);
     }
     CompressorKeys ids;
+    void finishEdit() override { if (graph) graph->finish(); }
     int band;
+    std::unique_ptr<CompressionPlot> graph;
     OwnedArray<Switch> switches;
     OwnedArray<ParameterAttachment> links;
 };
@@ -97,14 +124,18 @@ struct SplitCard final : Card
     explicit SplitCard(State& state)
         : Card(state,triOn,layers,pink,{triRatio,split3a,split3b,split5a,split5b,split5c,split5d},multiBands),
           independent(state,independentRatios,colour),
+          graph(*this),
           picker(5,purple,[this](int index)
           {
+              graph.selected=index;
+              graph.repaint();
               for (int i=0; i<bands.size(); ++i)
                   bands[i]->setVisible(i==bandIndex(picker.count,index));
           }),
           count(*state.getParameter(defs[multiBands].id),[this](float value)
           {
               const int n = value>0.5f ? 5 : 3;
+              graph.configure(n);
               picker.setCount(n);
               for (auto* c : controls)
                   c->setVisible(c->key == triRatio || (c->key < split5a) == (n==3));
@@ -118,6 +149,7 @@ struct SplitCard final : Card
     {
         headerLimit = 209;
         addAndMakeVisible(independent);
+        addAndMakeVisible(graph);
         picker.maxWidth = 99;
         addAndMakeVisible(picker);
         for (int i=0; i<5; ++i)
@@ -127,8 +159,8 @@ struct SplitCard final : Card
             const String names[] {u8"低频",u8"中低频",u8"中频",u8"中高频",u8"高频"};
             return String(i+1)+"  "+tr(*this,names[bandIndex(picker.count,i)]);
         };
-        count.sendInitialUpdate();
-        separate.sendInitialUpdate();
+        graph.pick = [this](int i) { picker.select(i); };
+        graph.describe = picker.describe;
         for (int n : {3,5})
             for (int i=0; i<n-1; ++i)
             {
@@ -146,8 +178,11 @@ struct SplitCard final : Card
                 control(k).slider.onValueChange = [this,n,i]
                 {
                     for (int j=i; j<n-1; ++j) control(crossoverKey(n,j)).refresh();
+                    graph.repaint();
                 };
             }
+        count.sendInitialUpdate();
+        separate.sendInitialUpdate();
     }
     void translateControls() override
     {
@@ -156,6 +191,8 @@ struct SplitCard final : Card
         for (auto* item : picker.items) item->setTitle(tr(*this,u8"编辑频段")+" "+item->getName());
         independent.button.setTitle(tr(*this,u8"独立压缩比"));
         independent.button.setTooltip(tr(*this,u8"关闭时各段共用压缩比"));
+        graph.setTitle(tr(*this,titleOf(triOn)));
+        graph.setTooltip(tr(*this,u8"拖动分界调分频，点击色块编辑该段"));
     }
     void resized() override
     {
@@ -164,11 +201,12 @@ struct SplitCard final : Card
         independent.setBounds(476,9,154,35);
         const int h = 96;
         control(triRatio).setBounds(15,51,140,h);
+        graph.setBounds(160,51,550,48);
         for (int n : {3,5})
             for (int i=0; i<n-1; ++i)
             {
-                const int w = n==3 ? 213 : 140;
-                control(crossoverKey(n,i)).setBounds((n==3 ? 217 : 156)+w*i,51,w,h);
+                const int w = 560/(n-1);
+                control(crossoverKey(n,i)).setBounds(155+w*i,102,w,43);
             }
         for (auto* c : bands) c->setBounds(0,bandTop,732,getHeight()-bandTop);
         picker.setBounds(166,bandTop+8,493,36);
@@ -183,8 +221,14 @@ struct SplitCard final : Card
         label(g,tr(*this,titleOf(triOn)),{62,10,145,35},18,ink,true,Justification::centredLeft);
         label(g,tr(*this,u8"段数"),{207,9,69,35},14,muted,true);
     }
+    void finishEdit() override
+    {
+        graph.finish();
+        for (auto* c : bands) c->finishAllEdits();
+    }
     static constexpr int bandTop = 168;
     Switch independent;
+    CrossoverPlot graph;
     BandPicker picker;
     OwnedArray<CompressionCard> bands;
     ParameterAttachment count,separate;

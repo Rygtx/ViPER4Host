@@ -1,5 +1,7 @@
 #include "Processor.h"
 #include "CompressionCards.h"
+#include "CorrectionCard.h"
+#include "PadCard.h"
 #include "Spectrum.h"
 #include <viper/utils/MultiBiquad.h>
 #include <viper/utils/MinPhaseIIRCoeffs.h>
@@ -215,7 +217,8 @@ struct GestureCount final : AudioProcessorParameter::Listener
 void bindingTests(Processor& fx, Component& editor)
 {
     defaults(fx.state);
-    int toggles = 0, groups = 0, sliders = 0, steps = 0;
+    int toggles = 0, groups = 0, sliders = 0, points = 0, steps = 0;
+    auto& graph = *dynamic_cast<ui::GraphicPlot*>(find(editor,"graphicPlot"));
     for (int i=0; i<numKeys; ++i)
     {
         const auto k = static_cast<Key>(i);
@@ -265,6 +268,31 @@ void bindingTests(Processor& fx, Component& editor)
                 check(!item->getToggleState(),"Choice automation " + part);
             }
         }
+        else if (graphicGain(k))
+        {
+            ++points;
+            for (int b=0; b<4; ++b)
+                if (k>=graphicBanks[b].start && k<graphicBanks[b].start+graphicBanks[b].size)
+                    setValue(fx.state,eqBands,(float)b);
+            const int n = k-graph.grid.start;
+            auto* field = dynamic_cast<Label*>(find(editor,"graphicValue"));
+            check(field && field->isEditableOnSingleClick() && graph.getWantsKeyboardFocus(),"Graph input "+id);
+            graph.mouseDown(pointerAt(graph,{graph.point(n).x,graph.plot().getBottom()+14}));
+            check(graph.keyAt(graph.selected)==k && matches(0),"Select graph band "+id);
+            param.setValueNotifyingHost(1);
+            check(field->getText()==d.format(12) && graph.point(n).y==graph.yFor(12),"Graph automation "+id);
+            GestureCount changes(param);
+            field->setText("-12 dB",sendNotificationSync);
+            check(matches(-12),"Type gain "+id);
+            field->setText("1..2",sendNotificationSync);
+            check(matches(-12) && field->getText()==d.format(-12),"Invalid gain "+id);
+            graph.keyPressed(KeyPress(KeyPress::upKey));
+            check(matches(-11.9f),"Graph keyboard "+id);
+            graph.mouseWheelMove(pointerAt(graph,graph.point(n),ModifierKeys::shiftModifier),{0,1,false,false,false});
+            check(matches(-11.8f),"Graph wheel "+id);
+            graph.mouseDoubleClick(pointerAt(graph,graph.point(n)));
+            check(matches(0) && changes.complete(4),"Graph gestures "+id);
+        }
         else
         {
             ++sliders;
@@ -272,10 +300,10 @@ void bindingTests(Processor& fx, Component& editor)
             auto* field = dynamic_cast<Label*>(find(editor,id+"Value"));
             check(slider && field && field->isEditableOnSingleClick() && slider->getWantsKeyboardFocus(),
                   "Missing slider or editable value " + id);
-            const bool vertical = graphicGain(k) || (k>=lowWidth && k<=highWidth) || k==sideLow || k==sideHigh
-                || (k>=lowThreshold && k<=highThreshold) || k==lowMidThreshold || k==highMidThreshold || dynamicField(k,filterThreshold) || k==fetThreshold;
+            const bool vertical = k==sideLow || k==sideHigh
+                || (k>=lowThreshold && k<=highThreshold) || k==lowMidThreshold || k==highMidThreshold || k==fetThreshold;
             const bool horizontal = k==psyOriginal || k==mix || k==output || k==leftGain || k==rightGain || k==wet || k==reverbDry
-                || k==pan || dynamicField(k,filterFreq) || dynamicField(k,filterGain) || k==irCross || k==imageLow || k==imageHigh;
+                || k==pan || k==irCross;
             check(slider->isVertical()==vertical && slider->isHorizontal()==horizontal,"Slider type " + id);
             check(slider->getBounds().getIntersection(field->getBounds()).isEmpty(),"Value overlaps slider " + id);
             double previous = -1;
@@ -306,7 +334,8 @@ void bindingTests(Processor& fx, Component& editor)
         setValue(fx.state,k,d.initial);
     }
     std::cout << toggles << " switches, " << groups << " segmented selectors and "
-              << sliders << " sliders passed bidirectional checks" << std::endl;
+              << sliders << " controls and " << points << " curve points passed bidirectional checks" << std::endl;
+    defaults(fx.state);
     std::cout << steps << " numeric values passed text and host round trips" << std::endl;
 }
 
@@ -400,7 +429,7 @@ void plotTests(Processor& fx, Component& editor)
     plot->mouseDoubleClick(drag);
     check(fx.readValues()[filterFreq]==3000 && std::abs(fx.readValues()[filterGain]+3)<0.0001f
           && x.complete(2) && y.complete(2),"Plot reset");
-    for (auto corner : {Point<float>{-20,200},Point<float>{420,-20}})
+    for (auto corner : {Point<float>{-20,200},Point<float>{plot->getWidth()+20.0f,-20}})
     {
         const auto event = pointerAt(*plot,corner);
         plot->mouseDown(event);
@@ -432,6 +461,15 @@ void layoutTests(Component& panel)
         auto* card = dynamic_cast<ui::Card*>(child);
         if (card == nullptr || !card->isVisible()) continue;
         if (auto* split = dynamic_cast<ui::SplitCard*>(card)) layoutTests(*split);
+        if (auto* eq = dynamic_cast<ui::GraphicCard*>(card))
+        {
+            fits(style::tr(*card,u8"拖点调单段，在空白处划线调多段"),style::font(13.5f),292);
+            for (int i=0; i<eq->graph.grid.size; ++i)
+            {
+                fits(eq->graph.frequency(i),style::font(14.5f,true),87);
+                fits(eq->graph.frequency(i)+"   -12.0 dB",style::font(13.5f,true),142);
+            }
+        }
         for (auto* a : card->getChildren())
         {
             if (!a->isVisible()) continue;
@@ -453,12 +491,13 @@ void layoutTests(Component& panel)
             if (!field->isVisible()) continue;
             const bool horizontal = field->slider.isHorizontal();
             const int width = horizontal ? field->number.getX()-8 : field->getWidth();
-            const float size = horizontal ? (field->getWidth()<200 ? 13.5f : 15.0f) : 14.5f;
+            const float size = horizontal ? (field->getWidth()<200 ? 13.5f : 15.0f)
+                                          : field->slider.compact ? 13.5f : 14.5f;
             fits(field->displayName(),style::font(size,true),width);
             fits(field->number.getText(),field->number.getFont(),field->number.getWidth());
             for (auto end : {field->slider.getMinimum(),field->slider.getMaximum()})
             {
-                const auto text = graphicGain(field->key) ? String(end,1) : defs[field->key].format((float)end);
+                const auto text = defs[field->key].format((float)end);
                 fits(text,field->number.getFont(),field->number.getWidth());
             }
         }
@@ -606,6 +645,7 @@ void previewAudio(Processor& fx)
 }
 
 #include "ParameterCoverage.inc"
+#include "InteractionTests.inc"
 
 void editorTests(Processor& fx, bool screenshots)
 {
@@ -637,6 +677,7 @@ void editorTests(Processor& fx, bool screenshots)
     inputTests(fx,*editor);
     responseTests();
     plotTests(fx,*editor);
+    interactionTests(fx,*editor);
     fx.setStateInformation(uiState.getData(), (int)uiState.getSize());
     check(fx.language.load()==2 && before==fx.readValues(), "Language state restore");
     fx.language.store(0);
@@ -688,6 +729,7 @@ void editorTests(Processor& fx, bool screenshots)
     }
     for (const auto& d : defs)
     {
+        if (graphicGain(static_cast<Key>(&d-defs.data()))) continue; // Each point is hit-tested on its bank.
         const auto id = String(d.id) + (d.kind == Definition::choice ? "0" : "");
         auto* c = find(*editor,id);
         check(c && !c->getBounds().isEmpty(), "Missing or empty UI for " + id);
