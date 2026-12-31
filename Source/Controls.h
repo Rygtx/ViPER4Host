@@ -13,6 +13,32 @@ struct Action final : Button
         setTitle(title);
         setMouseCursor(MouseCursor::PointingHandCursor);
     }
+    // A group of alternatives occupies one Tab stop. Arrow keys take the
+    // same path as a click, so choosing a view never edits its parameters.
+    void selectIn(OwnedArray<Action>& group,bool selected)
+    {
+        row = &group;
+        setWantsKeyboardFocus(selected);
+        setToggleState(selected,dontSendNotification);
+    }
+    bool keyPressed(const KeyPress& k) override
+    {
+        if (row && !k.getModifiers().isAnyModifierKeyDown()
+            && (k==KeyPress::leftKey || k==KeyPress::rightKey))
+        {
+            const int direction = k==KeyPress::rightKey ? 1 : -1;
+            for (int i=row->indexOf(this)+direction; isPositiveAndBelow(i,row->size()); i+=direction)
+            {
+                auto* next = (*row)[i];
+                if (!next->isVisible() || !next->isEnabled()) continue;
+                next->onClick();
+                if (next->isShowing()) next->grabKeyboardFocus();
+                break;
+            }
+            return true;
+        }
+        return Button::keyPressed(k);
+    }
     void paintButton(Graphics& g, bool over, bool pressed) override
     {
         const auto b = getLocalBounds().toFloat();
@@ -24,6 +50,7 @@ struct Action final : Button
         }
     }
     Painter draw;
+    OwnedArray<Action>* row = nullptr;
 };
 
 inline String titleOf(Key k) { return String::fromUTF8(defs[k].label); }
@@ -83,6 +110,13 @@ struct Switch final : Component
         attachment = std::make_unique<State::ButtonAttachment>(state, defs[k].id, button);
     }
     void resized() override { button.setBounds(getLocalBounds()); }
+    void setEmphasised(bool used,String reason)
+    {
+        emphasised = used;
+        inactiveHint = used ? String() : reason;
+        button.repaint();
+    }
+    String inactiveHint;
     bool emphasised = true;
     Action button;
     std::unique_ptr<State::ButtonAttachment> attachment;
@@ -125,7 +159,6 @@ struct Control final : Component, private AsyncUpdater
         slider.setMouseCursor(type == horizontal ? MouseCursor::LeftRightResizeCursor : MouseCursor::UpDownResizeCursor);
         addAndMakeVisible(slider);
         attachment = std::make_unique<State::SliderAttachment>(state,d.id,slider);
-        number.setEditable(true,true);
         number.setColour(Label::textColourId,normalText());
         number.setColour(Label::textWhenEditingColourId,ink);
         number.setColour(Label::backgroundWhenEditingColourId,wash(c));
@@ -146,7 +179,7 @@ struct Control final : Component, private AsyncUpdater
         {
             if (const auto value = parseValue(key,number.getText()); value && isEnabled())
             {
-                const auto v = std::min(*value,(float)slider.getMaximum());
+                const auto v = (float)slider.limitEdit(*value);
                 if (key==leftGain || key==rightGain)
                 {
                     Slider::ScopedDragNotification gesture(slider);
@@ -185,10 +218,18 @@ struct Control final : Component, private AsyncUpdater
         if (mode) mode->sendInitialUpdate();
     }
     void handleAsyncUpdate() override { refresh(); }
+    void finishEdit()
+    {
+        number.drag.end();
+        slider.preciseDrag.end();
+        number.hideEditor(true);
+    }
+    void visibilityChanged() override { if (!isVisible()) finishEdit(); }
     Colour normalText() const { return type==compact || type==horizontal ? accentText(colour) : ink; }
-    void setEmphasised(bool used)
+    void setEmphasised(bool used,String reason={})
     {
         // These values can be edited in advance even while the mode ignores them.
+        inactiveHint = used ? String() : reason;
         slider.setAlpha(used ? 1.0f : 0.46f);
         number.setColour(Label::textColourId,used ? normalText() : muted);
     }
@@ -219,7 +260,7 @@ struct Control final : Component, private AsyncUpdater
     }
     void refresh()
     {
-        float v = displayedValue ? displayedValue() : (float)slider.getValue();
+        const auto v = (float)slider.editValue();
         String value = defs[key].format(v);
         if (key == diffLP && v == 0) value = tr(*this,u8"关闭");
         if ((key == bassFreq || key == monoFreq) && !isEnabled()) value = tr(*this,u8"固定频点");
@@ -231,8 +272,8 @@ struct Control final : Component, private AsyncUpdater
     {
         const auto name = displayName();
         slider.setTitle(name);
-        const auto range = defs[key].format((float)slider.getMinimum()) + " – "
-                         + defs[key].format((float)slider.getMaximum());
+        const auto range = defs[key].format((float)slider.limitEdit(slider.getMinimum())) + " – "
+                         + defs[key].format((float)slider.limitEdit(slider.getMaximum()));
         slider.setTooltip(isEnabled() ? name + "   " + range + "   /   " + tr(*this,u8"双击复位")
                                       : tr(*this,u8"固定频点"));
         number.setTitle(name);
@@ -265,8 +306,7 @@ struct Control final : Component, private AsyncUpdater
             label(g,name,b.removeFromBottom(20),14.5f,muted,true);
     }
 
-    std::function<float()> displayedValue;
-    String axis;
+    String axis, inactiveHint;
     Key key;
     Type type;
     ParameterSlider slider;
@@ -284,7 +324,7 @@ struct Choices final : Component
           {
               const int selected = roundToInt(v) - (key == psyOrder ? 2 : 0);
               for (int i=0; i<items.size(); ++i)
-                  items[i]->setToggleState(i == selected,dontSendNotification);
+                  items[i]->selectIn(items,i==selected);
           })
     {
         auto names = StringArray::fromTokens(defs[key].items, "|", "");
@@ -388,7 +428,8 @@ struct Card : Component
                 x.refresh();
                 for (auto* item : controls)
                     if (item->key!=strength && item->key!=xLow)
-                        item->setEmphasised(item->key!=xHigh && x.slider.getValue()>120);
+                        item->setEmphasised(item->key!=xHigh && x.slider.getValue()>120,
+                            item->key==xHigh ? u8"X 高频在当前算法中相消" : u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
                 repaint();
             };
             control(xLow).slider.onValueChange = update;
@@ -436,7 +477,7 @@ struct Card : Component
     }
     void finishAllEdits()
     {
-        for (auto* c : controls) c->number.drag.end();
+        for (auto* c : controls) c->finishEdit();
         finishEdit();
     }
     virtual void finishEdit() {}

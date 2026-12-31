@@ -25,8 +25,7 @@ struct CrossoverPlot final : Component, SettableTooltipClient
     ParameterSlider& width(int i) const { return owner.control(offsetKey(lowWidth,i)).slider; }
     float frequency(int i) const
     {
-        auto& c = split(i);
-        return c.displayedValue ? c.displayedValue() : (float)c.slider.getValue();
+        return (float)split(i).slider.editValue();
     }
     Box plot() const { return getLocalBounds().toFloat().reduced(10,9); }
     float xFor(float hz) const { return plot().getX()+plot().getWidth()*std::log10(hz/20)/3; }
@@ -143,11 +142,7 @@ struct CrossoverPlot final : Component, SettableTooltipClient
         else
         {
             const float p = jlimit(0.0f,1.0f,(origin+delta.x-b.getX())/b.getWidth());
-            // Dragging one boundary never pushes a neighbour. The host can
-            // still automate crossed raw values, shown at their effective Hz.
-            const float min = grip>0 ? frequency(grip-1)+1 : 20;
-            const float max = grip<count-2 ? frequency(grip+1)-1 : 20000;
-            drag.set(jlimit(min,max,20*std::pow(1000.0f,p)));
+            drag.set(20*std::pow(1000.0f,p));
         }
     }
     void mouseUp(const MouseEvent&) override { finish(); }

@@ -11,6 +11,7 @@ public:
     explicit Spectrum(SpectrumTap& source) : tap(source)
     {
         setComponentID("outputSpectrum");
+        setWantsKeyboardFocus(true);
         for (auto& channel : levels) channel.fill(floorDb);
         tap.setEnabled(true);
     }
@@ -69,6 +70,11 @@ public:
         label(g,pinned ? tr(*this,u8"已锁定") : "Hz  /  dBFS",{154,0,81,30},13,pinned ? channels[0] : monitorText,true,Justification::centredRight);
         g.setColour(Colour(0x5019142b));
         g.fillRoundedRectangle(0,37,238,164,12);
+        if (hasKeyboardFocus(false))
+        {
+            g.setColour(channels[1]);
+            g.drawRoundedRectangle(1,38,236,162,12,1.2f);
+        }
         for (int db : {0,-20,-40,-60,-80})
         {
             const float y = yFor((float)db);
@@ -151,7 +157,33 @@ public:
         if (!e.mods.isLeftButtonDown() || e.getNumberOfClicks()!=1) return;
         const auto index = columnAt(e);
         if (!pinned && index<0) return;
-        pinned = !pinned;
+        dragOrigin = index;
+        if (!pinned) return pin(index);
+        pinned = false;
+        cursor = index;
+        setMouseCursor(cursor>=0 ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (dragOrigin<0) return;
+        const int index = juce::jlimit(0,width,juce::roundToInt(e.position.x-left));
+        if (!pinned && std::abs(index-dragOrigin)<3) return;
+        pin(index);
+    }
+    void mouseUp(const juce::MouseEvent&) override { dragOrigin=-1; }
+    bool keyPressed(const juce::KeyPress& k) override
+    {
+        if (k.getModifiers().isAnyModifierKeyDown()) return false;
+        if (k==juce::KeyPress::escapeKey && pinned) pin(-1);
+        else if (k==juce::KeyPress::leftKey || k==juce::KeyPress::rightKey)
+            pin(cursor<0 ? width/2 : juce::jlimit(0,width,cursor+(k==juce::KeyPress::rightKey ? 1 : -1)));
+        else return false;
+        return true;
+    }
+    void pin(int index)
+    {
+        pinned = index>=0;
         cursor = index;
         setMouseCursor(pinned ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
@@ -227,6 +259,6 @@ private:
     alignas(16) std::array<float,SpectrumTap::maxWindow> window, signal, scratch;
     std::array<float,width+1> bins;
     std::array<std::array<float,width+1>,2> levels;
-    int rate = 0, size = 8192, cursor = -1, idle = 0;
+    int rate = 0, size = 8192, cursor = -1, idle = 0, dragOrigin = -1;
 };
 }

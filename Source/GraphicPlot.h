@@ -181,15 +181,27 @@ struct GraphicPlot final : Component
         if (!e.mods.isLeftButtonDown() || e.getNumberOfClicks()!=1) return;
         finish();
         select(nearest(e.position.x));
-        if (!plot().expanded(10).contains(e.position)) return;
+        const bool node = e.position.getDistanceFrom(point(selected))<=10;
+        // The 20 kHz and -12 dB ticks lie on the right and bottom edges,
+        // which Rectangle::contains otherwise excludes.
+        if (!node && !plot().expanded(0.5f).contains(e.position)) return;
         beginLevelDrag(e.position.y,e.mods.isShiftDown());
-        locked = fine || e.position.getDistanceFrom(point(selected))<=10;
-        if (!locked) change(selected,dbAt(e.position.y));
+        locked = fine || node;
+        strokeStart = e.position;
+        painting = false;
     }
     void mouseDrag(const MouseEvent& e) override
     {
         if (!dragging) return;
         if (locked) return dragLevel(e.position.y);
+        // Keep a click (or a little hand movement) selection-only. Once a
+        // stroke is deliberate, include its starting point in the undo step.
+        if (!painting)
+        {
+            if (e.position.getDistanceFrom(strokeStart)<3) return;
+            painting = true;
+            change(selected,dbAt(strokeStart.y));
+        }
         // Interpolate skipped bands even when the pointer crosses the entire
         // plot in one event. Paint in log-frequency space in either direction.
         const int end = nearest(e.position.x);
@@ -214,13 +226,20 @@ struct GraphicPlot final : Component
     void mouseDoubleClick(const MouseEvent& e) override
     {
         if (!e.mods.isLeftButtonDown()) return;
-        select(nearest(e.position.x));
+        const int i = nearest(e.position.x);
+        if (e.position.getDistanceFrom(point(i))>10) return;
+        select(i);
         setGain(0);
     }
     void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& w) override
     {
         if (dragging || w.deltaY==0 || e.mods.isAnyMouseButtonDown()) return;
         select(nearest(e.position.x));
+        wheelGain(e,w);
+    }
+    void wheelGain(const MouseEvent& e, const MouseWheelDetails& w)
+    {
+        if (dragging || w.deltaY==0 || e.mods.isAnyMouseButtonDown()) return;
         const auto step = e.mods.isShiftDown() ? 0.1f : 0.5f;
         setGain(levels[selected]+((w.deltaY>0)!=w.isReversed ? step : -step));
     }
@@ -295,12 +314,14 @@ private:
     std::array<int,4> selections {5,8,13,17};
     int bank = 0, hover = -1;
     float startDb = 0, anchorY = 0;
+    Point<float> strokeStart;
+    bool painting = false;
     bool locked = false, fine = false, dragging = false, editing = false, writing = false, initialising = false;
 };
 
-struct GraphicValue final : Label
+struct GraphicValue final : NumericLabel
 {
-    explicit GraphicValue(GraphicPlot& plot) : graph(plot) {}
+    explicit GraphicValue(GraphicPlot& plot) : NumericLabel(eq31), graph(plot) {}
     void mouseDown(const MouseEvent& e) override
     {
         if (e.mods.isLeftButtonDown() && !isBeingEdited())
@@ -323,6 +344,10 @@ struct GraphicValue final : Label
         graph.finish();
         graph.repaint();
         if (!moved) Label::mouseUp(e);
+    }
+    void mouseWheelMove(const MouseEvent& e,const MouseWheelDetails& wheel) override
+    {
+        if (!isBeingEdited()) graph.wheelGain(e,wheel);
     }
     GraphicPlot& graph;
     float origin = 0;

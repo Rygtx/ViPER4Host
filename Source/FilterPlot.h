@@ -166,15 +166,17 @@ struct FilterPlot final : juce::Component, juce::SettableTooltipClient, private 
             g.drawEllipse(dot,1.7f);
             if (active) g.fillEllipse(dot.reduced(4));
         }
-        if (hover>=0 && !xDrag.axis)
+        if (hover>=0 || xDrag.axis)
         {
-            auto pt = position(hover);
+            const int index = xDrag.axis ? selected : hover;
+            const auto& marker = markers[index];
+            auto pt = position(index);
             const auto bubble = Box(jlimit(3.0f,(float)getWidth()-163,pt.x-80),
                                     pt.y>b.getCentreY() ? pt.y-34 : pt.y+10,160,23);
             g.setColour(ink);
             g.fillRoundedRectangle(bubble,8);
-            label(g,"#"+String(hover+1)+"   "+defs[filterFreq].format((float)markers[hover].frequency->getValue())
-                     +"   "+defs[filterGain].format((float)markers[hover].gain->getValue()),bubble,13,white,true);
+            label(g,"#"+String(index+1)+"   "+defs[filterFreq].format((float)marker.frequency->getValue())
+                     +"   "+defs[filterGain].format((float)marker.gain->getValue()),bubble,13,white,true);
         }
     }
 
@@ -206,7 +208,7 @@ struct FilterPlot final : juce::Component, juce::SettableTooltipClient, private 
         xDrag.move(relative ? xDrag.start+delta.x/b.getWidth() : (e.position.x-b.getX())/b.getWidth());
         yDrag.move(relative ? yDrag.start-delta.y/b.getHeight() : (b.getBottom()-e.position.y)/b.getHeight());
     }
-    void finish() { xDrag.end(); yDrag.end(); }
+    void finish() { xDrag.end(); yDrag.end(); repaint(); }
     void mouseUp(const juce::MouseEvent&) override { finish(); }
     void visibilityChanged() override { if (!isShowing()) { finish(); hover=-1; } }
     void mouseDoubleClick(const juce::MouseEvent& e) override

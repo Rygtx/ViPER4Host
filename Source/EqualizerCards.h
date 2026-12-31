@@ -22,6 +22,11 @@ struct BandPicker final : Component
                 }
                 const auto text = describe ? describe(i) : String(i+1);
                 label(g,text,b.reduced(3,0),14,active ? white : ink,true);
+                if (isOn && isOn(i))
+                {
+                    g.setColour(active ? white : c);
+                    g.fillEllipse(b.getRight()-12,6,6,6);
+                }
             }));
             button->setComponentID((maximum == 10 ? "editDynamic" : "editCompressor") + String(i+1));
             button->setToggleable(true);
@@ -35,7 +40,7 @@ struct BandPicker final : Component
         for (int i=0; i<items.size(); ++i)
         {
             items[i]->setVisible(i<count);
-            items[i]->setToggleState(i==selected,dontSendNotification);
+            items[i]->selectIn(items,i==selected);
         }
         resized();
         change(selected);
@@ -51,6 +56,7 @@ struct BandPicker final : Component
     OwnedArray<Action> items;
     std::function<void(int)> change;
     std::function<String(int)> describe;
+    std::function<bool(int)> isOn;
 };
 
 // Zoom affects only editor layout. Keep both processors and their controls
@@ -116,7 +122,6 @@ struct GraphicCard final : PlotCard
         addAndMakeVisible(number);
         for (auto* item : {&prev,&nextBand,&flat,&undo}) addAndMakeVisible(item);
         number.setComponentID("graphicValue");
-        number.setEditable(true,true);
         number.setFont(font(15,true));
         number.setColour(Label::textColourId,accentText(colour));
         number.setColour(Label::textWhenEditingColourId,ink);
@@ -157,7 +162,7 @@ struct GraphicCard final : PlotCard
             icon(g,id,b.withSizeKeepingCentre(17,17),accentText(pink));
         };
     }
-    void finishEdit() override { graph.finish(); }
+    void finishEdit() override { graph.finish(); number.hideEditor(true); }
     void refresh()
     {
         if (!number.isBeingEdited()) number.setText(graph.value(graph.selected),dontSendNotification);

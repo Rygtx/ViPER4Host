@@ -65,12 +65,15 @@ struct XYPad final : Component, SettableTooltipClient, private Slider::Listener
         start = e.position;
         fine = e.mods.isShiftDown();
         relative = fine || start.getDistanceFrom(point())<=10;
+        moved = false;
         if (horizontal.isEnabled()) xDrag.begin(horizontal);
         yDrag.begin(vertical);
     }
     void mouseDrag(const MouseEvent& e) override
     {
         if (!yDrag.axis) return;
+        if (!relative && !moved && start.getDistanceFrom(e.position)<3) return;
+        moved = true;
         const auto b = plot();
         const auto delta = (e.position-start)*(fine ? 0.15f : 1.0f);
         xDrag.move(relative ? xDrag.start+delta.x/b.getWidth() : (e.position.x-b.getX())/b.getWidth());
@@ -88,7 +91,7 @@ struct XYPad final : Component, SettableTooltipClient, private Slider::Listener
     Colour colour;
     AxisDrag xDrag,yDrag;
     Point<float> start;
-    bool fine = false, relative = false;
+    bool fine = false, relative = false, moved = false;
 };
 
 struct PadCard final : Card

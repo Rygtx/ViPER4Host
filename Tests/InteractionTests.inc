@@ -18,6 +18,62 @@ void interactionTests(Processor& fx,Component& editor)
         c.mouseUp(pointerAt(c,end));
     };
 
+    // One keyboard stop per row, with the same action as clicking an item.
+    auto arrow = [&](String id,int key=KeyPress::rightKey)
+    {
+        auto* item = find(editor,id);
+        check(item && item->getWantsKeyboardFocus() && item->keyPressed(KeyPress(key)),"Keyboard row "+id);
+    };
+    click("tab0");
+    const auto initial = fx.readValues();
+    arrow("tab0");
+    check(find(editor,"tab1")->getWantsKeyboardFocus() && !find(editor,"tab0")->getWantsKeyboardFocus()
+          && initial==fx.readValues(),"Keyboard tab changed sound or did not move focus");
+    arrow("bassMode0");
+    check(get(bassMode)==1 && !get(bassOn),"Keyboard mode changed enable");
+    arrow("bassMode1",KeyPress::leftKey);
+    check(initial==fx.readValues(),"Keyboard mode return");
+    click("tab3");
+    click("spaceField");
+    arrow("spaceField");
+    check(find(editor,"spaceHeadphones")->getWantsKeyboardFocus() && initial==fx.readValues(),"Keyboard section");
+
+    // Shift-drag works on the track itself, without jumping to the cursor.
+    for (auto k : {output,clarityGain,sideHigh,tubeDrive})
+    {
+        auto& s = *dynamic_cast<ui::ParameterSlider*>(find(editor,defs[k].id));
+        auto& value = *dynamic_cast<ui::ValueLabel*>(find(editor,String(defs[k].id)+"Value"));
+        GestureCount gestures(*parameter(k));
+        const int flags = ModifierKeys::shiftModifier | ModifierKeys::leftButtonModifier;
+        const auto start = get(k);
+        const Point<float> pos(1,2);
+        s.mouseDown(pointerAt(s,pos,flags));
+        check(get(k)==start && gestures.complete(0),"Shift press jumped "+String(defs[k].id));
+        const auto end = pos+(s.isHorizontal() ? Point<float>(50,0) : Point<float>(0,-50));
+        s.mouseDrag(pointerAt(s,end,flags));
+        s.mouseUp(pointerAt(s,end));
+        const auto target = s.proportionOfLengthToValue(s.valueToProportionOfLength(start)+0.05);
+        check(std::abs(get(k)-target)<=defs[k].step*0.501 && gestures.complete(1),"Shift precision "+String(defs[k].id));
+        const auto dragged = get(k);
+        value.mouseWheelMove(pointerAt(value,{},ModifierKeys::shiftModifier),{0,-1,false,false,false});
+        check(std::abs(get(k)-dragged+defs[k].step)<0.0001f && gestures.complete(2),"Wheel over number "+String(defs[k].id));
+        value.showEditor();
+        auto* edit = value.getCurrentTextEditor();
+        check(edit && edit->onTextChange && !value.getWantsKeyboardFocus(),"Missing validation or duplicate Tab stop");
+        const auto normal = edit->findColour(TextEditor::textColourId);
+        edit->setText("2..3",false);
+        edit->onTextChange();
+        check(edit->findColour(TextEditor::textColourId)!=normal,"No invalid input warning");
+        edit->setText("1",false);
+        edit->onTextChange();
+        check(edit->findColour(TextEditor::textColourId)==normal,"Input warning stuck");
+        const auto typed = get(k);
+        value.mouseWheelMove(pointerAt(value,{},0),{0,1,false,false,false});
+        value.hideEditor(true);
+        check(get(k)==typed && gestures.complete(2),"Wheel edited during typing");
+    }
+    defaults(fx.state);
+
     // The same section contributes to both its own dot and the parent page's dot.
     const auto dot = [&](const String& id)
     {
@@ -56,6 +112,9 @@ void interactionTests(Processor& fx,Component& editor)
               && find(editor,"filterPlot")->getHeight()==97 && values==fx.readValues(),"EQ zoom changed settings");
     }
     auto* gainLabel = find(editor,"graphicValue");
+    gainLabel->mouseWheelMove(pointerAt(*gainLabel,{},0),{0,1,false,false,false});
+    check(std::abs(get(curve.keyAt(curve.selected))-0.5f)<0.001f,"Selected EQ gain wheel");
+    click("graphicUndo");
     drag(*gainLabel,{18,15},{18,-15});
     check(get(curve.keyAt(curve.selected))>0,"Drag the selected EQ gain");
     click("graphicUndo");
@@ -67,6 +126,11 @@ void interactionTests(Processor& fx,Component& editor)
         const auto from = Point<float>(curve.point(0).x,curve.yFor(-9));
         const auto to = Point<float>(curve.point(last).x,curve.yFor(6));
         const auto middle = curve.keyAt(3);
+        const auto unchanged = fx.readValues();
+        const Point<float> blank(curve.point(3).x,curve.yFor(8));
+        drag(curve,blank,blank+Point<float>(1,1));
+        curve.mouseDoubleClick(pointerAt(curve,blank));
+        check(curve.selected==3 && unchanged==fx.readValues() && curve.flat(),"EQ selection edited gain");
         GestureCount stroke(*parameter(middle));
         drag(curve,from,to);
         for (int i=0; i<=last; ++i)
@@ -129,6 +193,9 @@ void interactionTests(Processor& fx,Component& editor)
         const auto y = pad.vertical.key;
         GestureCount gx(*parameter(k)),gy(*parameter(y));
         const auto pos = pad.point();
+        const auto emptySpace = pad.plot().getTopLeft();
+        drag(pad,emptySpace,emptySpace+Point<float>(1,1));
+        check(pad.point()==pos && gx.complete(0) && gy.complete(0),"XY pad jumped on a click");
         drag(pad,pos,{500,-300});
         check(get(k)==defs[k].max && std::abs(get(y)-defs[y].max)<0.001 && gx.complete(1) && gy.complete(1),
               "XY pad drag "+String(defs[k].id));
@@ -165,11 +232,45 @@ void interactionTests(Processor& fx,Component& editor)
     check(get(fetRatio)>3,"FET ratio grip");
     set(fetKneeAuto,1);
     check(!fet.ratioAvailable(),"Auto knee exposed manual curve");
+    const auto& fetCard = *dynamic_cast<ui::CompressionCard*>(fet.getParentComponent());
+    check(fetCard.control(fetRatio).inactiveHint.isNotEmpty() && fetCard.switches[0]->inactiveHint.isNotEmpty()
+          && fetCard.control(fetKneeMulti).inactiveHint.isEmpty(),"Automatic knee hints");
+    set(fetKneeAuto,0);
+    check(fetCard.control(fetRatio).inactiveHint.isEmpty() && fetCard.switches[0]->inactiveHint.isEmpty()
+          && fetCard.control(fetKneeMulti).inactiveHint.isNotEmpty(),"Manual knee hints");
     click("compressionBands");
     auto& splits = *dynamic_cast<ui::CrossoverPlot*>(find(editor,"splitPlot"));
+    auto& multi = *dynamic_cast<ui::SplitCard*>(splits.getParentComponent());
+    click("editCompressor3");
+    set(compHighOn,1);
+    check(multi.picker.isOn(2) && !multi.picker.isOn(1),"Three-band activity");
+    set(multiBands,1);
+    check(splits.selected==4 && multi.picker.isOn(4) && !multi.picker.isOn(2),"Lost high band on expansion");
+    set(multiBands,0);
+    check(splits.selected==2 && multi.picker.isOn(2),"Lost high band on collapse");
+    arrow("editCompressor3",KeyPress::leftKey);
+    set(multiBands,1);
+    check(splits.selected==2 && !multi.picker.isOn(2),"Lost mid band on expansion");
+    click("editCompressor2");
+    set(multiBands,0);
+    check(splits.selected==1 && get(compHighOn)==1 && !get(triOn),"Hidden band selection affected audio");
     for (int n : {3,5})
     {
         set(multiBands,n==3 ? 0 : 1);
+        const auto a = crossoverKey(n,0), b = crossoverKey(n,1);
+        auto& first = multi.control(a);
+        auto& second = multi.control(b);
+        const auto hz = get(b);
+        first.number.setText("20 kHz",sendNotificationSync);
+        check(get(a)==hz-1 && get(b)==hz,"Typing a split moved its neighbour");
+        first.slider.nudge(1);
+        check(get(a)==hz-1,"Keyboard crossed a split");
+        set(a,hz+100);
+        check(get(b)==hz && second.slider.editValue()==hz+101,"Automation clamped or displayed raw split");
+        second.slider.nudge(1);
+        check(get(b)==hz+102,"Nudge did not start at effective split");
+        set(a,defs[a].initial);
+        set(b,defs[b].initial);
         const float m = splits.plot().getCentreY();
         auto start = fx.readValues();
         drag(splits,{splits.plot().getRight(),m},{splits.plot().getRight(),m});
@@ -204,6 +305,14 @@ void interactionTests(Processor& fx,Component& editor)
     spectrum.mouseDown(event);
     spectrum.mouseExit(event);
     check(spectrum.selectedColumn()==-1,"Frequency pin stuck");
+    spectrum.mouseDown(event);
+    spectrum.mouseDrag(pointerAt(spectrum,{191,210}));
+    spectrum.mouseUp(event);
+    spectrum.mouseExit(event);
+    check(spectrum.selectedColumn()==160,"Drag did not move pin");
+    arrow("outputSpectrum");
+    check(spectrum.selectedColumn()==161 && spectrum.keyPressed(KeyPress(KeyPress::escapeKey))
+          && spectrum.selectedColumn()==-1,"Pin adjustment or release");
 
     click("tab5");
     auto& profile = *dynamic_cast<ui::CorrectionCard*>(find(editor,"ddcOnLoad")->getParentComponent());
@@ -216,12 +325,31 @@ void interactionTests(Processor& fx,Component& editor)
     check(profile.hovering,"Missing file drop feedback");
     profile.filesDropped(paths,0,0);
     check(!profile.hovering && !profile.failed && !get(ddcOn) && profile.remove.isEnabled(),"Drop profile");
+    check(profile.status().isNotEmpty(),"Missing loaded feedback");
+    click("ddcOnClear");
+    click("tab1");
+    auto* rack = dynamic_cast<FileDragAndDropTarget*>(&panel);
+    check(rack && rack->isInterestedInFileDrag(paths) && !rack->isInterestedInFileDrag({"file.mp3"})
+          && !rack->isInterestedInFileDrag({"x.wav","x.vdc"}),"Editor drop filtering");
+    rack->fileDragEnter(paths,0,0);
+    rack->fileDragExit(paths);
+    check(!profile.isVisible() && profile.data.name.isEmpty(),"Drag preview modified the editor");
+    const auto preDrop = fx.readValues();
+    rack->filesDropped(paths,0,0);
+    check(profile.isVisible() && profile.data.name.isNotEmpty() && !profile.failed && fx.readValues()==preDrop,
+          "Drop from a different page");
+    profile.update(96000);
+    check(profile.mismatch() && profile.status().isNotEmpty(),"Missing mismatch feedback");
+    profile.update(48000);
     const auto revision = fx.correction.revision.load();
     check(file.getFile().replaceWithText("invalid"),"Invalid profile fixture");
     profile.filesDropped(paths,0,0);
     check(profile.failed && revision==fx.correction.revision && profile.data.name==file.getFile().getFileName(),
           "Invalid drop discarded the existing correction");
     click("ddcOnClear");
+    set(ddcOn,1);
+    check(profile.status().isNotEmpty() && profile.data.name.isEmpty(),"Empty correction has no warning");
+    set(ddcOn,0);
     click("tab0");
     defaults(fx.state);
     std::cout << "Curve strokes, undo, direct drags, crossovers, channel link, spectrum pin and file drops passed" << std::endl;

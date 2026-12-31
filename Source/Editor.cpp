@@ -90,7 +90,7 @@ struct Meters final : Component
 
 }
 
-struct Editor::Panel final : Component, private Timer
+struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 {
     enum Page { tonePage, bassPage, eqPage, spacePage, compressionPage, correctionPage, outputPage, pageCount };
     struct PageContent
@@ -254,8 +254,10 @@ struct Editor::Panel final : Component, private Timer
         place(spacePage,new Card(p.state,cureOn,space,purple,{},curePreset,u8"截止频率 / 标称反馈量"),
               {column,433,rackWidth,219},1);
 
-        place(compressionPage,new CompressionCard(p.state,fetKeys),{column,201,rackWidth,451});
-        place(compressionPage,new SplitCard(p.state),{column,201,rackWidth,451},1);
+        fet = new CompressionCard(p.state,fetKeys);
+        split = new SplitCard(p.state);
+        place(compressionPage,fet,{column,201,rackWidth,451});
+        place(compressionPage,split,{column,201,rackWidth,451},1);
 
         place(correctionPage,new CorrectionCard(p.state,p.correction,irOn),grid(0));
         place(correctionPage,new CorrectionCard(p.state,p.correction,ddcOn),grid(1));
@@ -276,7 +278,44 @@ struct Editor::Panel final : Component, private Timer
     ~Panel() override
     {
         stopTimer();
+        // An editor may close mid-drag while the host stays open.
+        blend.finishEdit();
+        volume.finishEdit();
+        for (auto* card : pages[currentPage].cards[pages[currentPage].selected]) card->finishAllEdits();
         setLookAndFeel(nullptr);
+    }
+
+    CorrectionCard* dropTarget(const StringArray& files) const
+    {
+        for (auto* c : pages[correctionPage].cards[0])
+            if (auto* card = dynamic_cast<CorrectionCard*>(c); card && card->isInterestedInFileDrag(files))
+                return card;
+        return nullptr;
+    }
+    bool isInterestedInFileDrag(const StringArray& files) override { return dropTarget(files)!=nullptr; }
+    void fileDragEnter(const StringArray& files,int,int) override
+    {
+        dropping = dropTarget(files);
+        repaint();
+    }
+    void fileDragExit(const StringArray&) override { dropping=nullptr; repaint(); }
+    void filesDropped(const StringArray& files,int,int) override
+    {
+        fileDragExit(files);
+        if (auto* target = dropTarget(files))
+        {
+            showPage(correctionPage);
+            target->loadFile(File(files[0]));
+        }
+    }
+    void paintOverChildren(Graphics& g) override
+    {
+        if (!dropping) return;
+        const Box b(column,157,rackWidth,491);
+        plate(g,b,19,white.withAlpha(0.94f),dropping->colour,0);
+        icon(g,dropping->symbol,b.withSizeKeepingCentre(48,48).translated(0,-31),dropping->colour);
+        label(g,tr(*this,u8"松开载入文件")+"   ·   "+tr(*this,titleOf(dropping->key)),
+              b.translated(0,24),18,accentText(dropping->colour),true);
     }
 
     void showPage(int index)
@@ -285,11 +324,11 @@ struct Editor::Panel final : Component, private Timer
         repaint(column,652,rackWidth,28);
         for (int i = 0; i < tabs.size(); ++i)
         {
-            tabs[i]->setToggleState(i==index,dontSendNotification);
+            tabs[i]->selectIn(tabs,i==index);
             auto& page = pages[i];
             for (int j=0; j<page.subTabs.size(); ++j)
             {
-                page.subTabs[j]->setToggleState(j==page.selected,dontSendNotification);
+                page.subTabs[j]->selectIn(page.subTabs,j==page.selected);
                 page.subTabs[j]->setVisible(i==index);
             }
             for (int j=0; j<2; ++j)
@@ -329,9 +368,9 @@ struct Editor::Panel final : Component, private Timer
         languages.setSelectedId(look.language+1,dontSendNotification);
         languages.setTitle(tr(*this,u8"语言"));
         spectrum.setTitle(tr(*this,u8"实时频谱"));
-        spectrum.setTooltip(tr(*this,u8"点击锁定频点，再点一次解锁"));
+        spectrum.setTooltip(tr(*this,u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁"));
         global.button.setTitle(tr(*this,u8"旁路"));
-        global.button.setTooltip(tr(*this,u8"效果开关"));
+        global.button.setTooltip(tr(*this,u8"切换原声与效果声，保留所有设置"));
         // Keep the same icon and text gap in every language. Share unused space evenly.
         float spare = rackWidth - 12;
         for (auto* tab : tabs)
@@ -379,20 +418,77 @@ struct Editor::Panel final : Component, private Timer
             dynamicCard->plot.setRate(rate);
             repaint(column,15,280,44);
         }
+        const auto current = hint();
+        if (current != lastHint)
+        {
+            lastHint = current;
+            repaint(column,650,rackWidth,30);
+        }
     }
 
     String hint() const
     {
+        if (rate && !Processor::supportsRate(rate)) return u8"当前只播放原声，请使用 44.1–192 kHz 采样率";
+        if (global.button.getToggleState()) return u8"已旁路，点击右上角的「已旁路」恢复效果";
+        if (blend.slider.getValue()==0) return u8"干湿比为 0%，向右拖动左侧干湿比试听效果";
+
+        // Use the existing footer for help, including when an inactive
+        // setting can still be prepared. Keep it local to this editor.
+        const auto mouse = Desktop::getInstance().getMainMouseSource();
+        const auto* over = mouse.getComponentUnderMouse();
+        if (over && isParentOf(over))
+        {
+            if (over==&spectrum) return u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁";
+            if (over==&global.button) return u8"切换原声与效果声，保留所有设置";
+            const auto* c = over->findParentComponentOfClass<Control>();
+            if (c && c->inactiveHint.isNotEmpty()) return c->inactiveHint;
+            if (const auto* sw=over->findParentComponentOfClass<Switch>(); sw && sw->inactiveHint.isNotEmpty())
+                return sw->inactiveHint;
+            if (mouse.isDragging() && (c || dynamic_cast<const XYPad*>(over) || over==&graphicCard->graph
+                                      || over==&dynamicCard->plot || dynamic_cast<const CrossoverPlot*>(over)
+                                      || over==fet->graph.get()))
+            {
+                const auto* card = over->findParentComponentOfClass<Card>();
+                if (card && card->toggle && !card->toggle->button.getToggleState())
+                    return u8"已调整参数，打开卡片右上角的开关试听";
+            }
+            if (c)
+            {
+                if (!c->isEnabled()) return u8"超低音模式下频率固定，上下拖动调整强度";
+                if (c->key==pan) return u8"向左或向右调整声像，双击滑杆回到中央";
+                if (c->key==leftGain || c->key==rightGain) return u8"开启联动后，调整任一声道即可同步改变左右增益";
+                if (c->key==diffLP) return u8"输入 0 可关闭低通滤波";
+                if (c->key==irCross) return u8"0% 保持原声道，50% 混合，100% 交换左右";
+                return u8"上下拖动数值调节，Shift 微调，点击输入，双击控件复位";
+            }
+            if (over==&dynamicCard->plot) return u8"拖动调节频率和增益，滚轮调节 Q 值或斜率，双击复位频率和增益";
+            if (over==&graphicCard->graph) return u8"点击选段，拖点调单段，从空白处拖动绘制曲线";
+            if (over==&split->graph) return u8"拖动分界调分频，点击色块编辑该段";
+            if (over==&split->independent.button) return u8"关闭时各段共用压缩比";
+            if (const auto* xy=dynamic_cast<const XYPad*>(over); xy && !xy->horizontal.isEnabled())
+                return u8"超低音模式下频率固定，上下拖动调整强度";
+        }
         if (currentPage==eqPage) return u8"滚轮调增益或 Q 值，Shift 拖动微调，双击节点复位";
         if (currentPage==tonePage || currentPage==bassPage)
             return u8"横向调 X，纵向调 Y，Shift 拖动微调，点击数值输入";
-        if (currentPage==spacePage && pages[spacePage].selected==0)
-            return u8"上下拖动调宽度，左右拖动分界调分频";
+        if (currentPage==spacePage)
+            return pages[spacePage].selected ? u8"点选环绕等级或串音预设，打开对应开关试听"
+                                             : u8"上下拖动调宽度，左右拖动分界调分频";
         if (currentPage==compressionPage)
-            return pages[compressionPage].selected ? u8"拖动分界调分频，点击色块编辑该段"
-                                                   : u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比";
-        if (currentPage==correctionPage) return u8"将文件拖入对应卡片，再打开开关试听";
-        return u8"上下拖动数值调节，点击输入";
+        {
+            if (!pages[compressionPage].selected)
+                return fet->graph->ratioAvailable() ? u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比"
+                                                    : u8"左右拖动粉色点调整阈值";
+            if (split->toggle->button.getToggleState())
+            {
+                for (int i=0; i<split->picker.count; ++i)
+                    if (split->picker.isOn(i)) return u8"圆点表示该段压缩已开启，点击色块编辑该段";
+                return u8"当前仅分频，选中频段后打开下方右侧的开关启用压缩";
+            }
+            return u8"上方开关控制多段压缩，下方开关控制选中的频段";
+        }
+        if (currentPage==correctionPage) return u8"把文件拖到任意页面，打开对应开关试听";
+        return u8"开启联动后，调整任一声道即可同步改变左右增益";
     }
 
     void paint(Graphics& g) override
@@ -414,11 +510,15 @@ struct Editor::Panel final : Component, private Timer
     ComboBox languages;
     int rate = 0, currentPage = tonePage;
     unsigned fileRevision = 0;
+    String lastHint;
     OwnedArray<Action> tabs;
     PageContent pages[pageCount];
     Card* vheCard = nullptr;
     GraphicCard* graphicCard = nullptr;
     DynamicCard* dynamicCard = nullptr;
+    CompressionCard* fet = nullptr;
+    SplitCard* split = nullptr;
+    CorrectionCard* dropping = nullptr;
     TooltipWindow tips { this, 750 };
 };
 

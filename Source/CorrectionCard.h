@@ -4,7 +4,7 @@
 
 namespace viperhost::ui
 {
-struct CorrectionCard final : Card, FileDragAndDropTarget
+struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
 {
     CorrectionCard(State& state, Correction& fx, Key k)
         : Card(state,k,k==irOn ? layers : headphones,k==irOn ? aqua : peach,{}), source(fx),
@@ -49,6 +49,7 @@ struct CorrectionCard final : Card, FileDragAndDropTarget
     void loadFile(const File& file)
     {
         failed = !source.load(key,file);
+        failureRevision = source.revision.load();
         update(hz);
     }
     void paintOverChildren(Graphics& g) override
@@ -62,7 +63,7 @@ struct CorrectionCard final : Card, FileDragAndDropTarget
     {
         return [this,load](Graphics& g,Box b,bool over,bool)
         {
-            auto text = load ? tr(*this,u8"载入")+(key==irOn ? " WAV / IRS" : " VDC") : tr(*this,u8"清除");
+            auto text = load ? tr(*this,u8"载入")+(key==irOn ? " WAV / IRS" : " VDC / TXT") : tr(*this,u8"清除");
             if (load)
             {
                 g.setColour(wash(colour,over ? 0.16f : 0.10f));
@@ -78,13 +79,15 @@ struct CorrectionCard final : Card, FileDragAndDropTarget
         Card::translateControls();
         open.setTitle(tr(*this,u8"载入")+" "+tr(*this,titleOf(key)));
         remove.setTitle(tr(*this,u8"清除")+" "+tr(*this,titleOf(key)));
-        open.setTooltip(key==irOn ? "WAV / IRS   1-2 ch   16-262144" : "VDC   SR_44100 / SR_48000");
+        open.setTooltip(key==irOn ? "WAV / IRS   1–2 ch   16–262144   ≤ 4 MiB" : "VDC / TXT   SR_44100 / SR_48000   ≤ 64 KiB");
         remove.setTooltip(tr(*this,u8"清除"));
     }
     void update(int rate)
     {
         hz = rate;
+        if (failureRevision!=source.revision.load()) failed=false;
         data = source.info(key);
+        setTooltip(data.name);
         setAvailable(remove,data.name.isNotEmpty());
         repaint();
     }
@@ -95,22 +98,36 @@ struct CorrectionCard final : Card, FileDragAndDropTarget
         remove.setBounds(231,100,107,38);
         if (key==irOn) control(irCross).setBounds(16,164,327,56);
     }
+    String status() const
+    {
+        if (failed) return tr(*this,data.name.isEmpty() ? u8"格式或数据无效" : u8"载入失败，已保留原文件");
+        if (mismatch()) return tr(*this,u8"采样率不匹配，当前直通");
+        const bool on = toggle->button.getToggleState();
+        if (data.name.isEmpty() && on) return tr(*this,u8"尚未载入文件，当前直通");
+        if (data.name.isNotEmpty() && !on) return tr(*this,u8"已载入，打开右上角开关试听");
+        return {};
+    }
+    bool mismatch() const
+    {
+        return hz>0 && (key==irOn ? data.rate && hz!=data.rate : !Correction::supportsProfile(hz));
+    }
     void paint(Graphics& g) override
     {
         Card::paint(g);
-        const bool mismatch = hz>0 && (key==irOn ? data.rate && hz!=data.rate : !Correction::supportsProfile(hz));
-        const String suffix = data.rate ? "  /  "+String(data.rate)+" Hz" : "";
-        label(g,data.name.isEmpty() ? tr(*this,u8"将文件拖到这里或点击载入") : data.name+suffix,
-              {16,57,327,32},15,ink,true);
-        const String status = failed ? tr(*this,data.name.isEmpty() ? u8"格式或数据无效" : u8"载入失败，已保留原文件") :
-            mismatch ? tr(*this,u8"采样率不匹配") : key==ddcOn ? tr(*this,u8"仅支持 44.1 / 48 kHz") : String();
-        label(g,status,{14,key==ddcOn ? 163.0f : 138.0f,331,25},13,failed||mismatch ? accentText(pink) : muted,true);
-        if (key==ddcOn) label(g,tr(*this,u8"未加载或采样率不匹配时直通"),{14,192,331,25},13,muted);
+        Box name(16,57,327,32);
+        if (data.rate)
+            label(g,String(data.rate)+" Hz",name.removeFromRight(93),14,mismatch() ? accentText(pink) : muted,true,
+                  Justification::centredRight);
+        label(g,data.name.isEmpty() ? tr(*this,u8"将文件拖到这里或点击载入") : data.name,name,15,ink,true);
+        const bool warning = failed || mismatch() || (data.name.isEmpty() && toggle->button.getToggleState());
+        label(g,status(),{14,key==ddcOn ? 163.0f : 138.0f,331,25},13,warning ? accentText(pink) : muted,true);
+        if (key==ddcOn) label(g,tr(*this,u8"仅支持 44.1 / 48 kHz"),{14,192,331,25},13,muted);
     }
     Correction& source;
     Correction::Info data;
     Action open,remove;
     int hz = 0;
+    unsigned failureRevision = 0;
     bool failed = false, hovering = false;
     std::unique_ptr<FileChooser> chooser;
 };

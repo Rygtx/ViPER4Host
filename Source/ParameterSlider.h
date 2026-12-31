@@ -3,6 +3,21 @@
 
 namespace viperhost::ui
 {
+struct ParameterSlider;
+
+// Delay the host gesture until the first actual change, including on a
+// two-axis control where the user may only want to move one axis.
+struct AxisDrag
+{
+    void begin(ParameterSlider&);
+    void set(double);
+    void move(double);
+    void end() { gesture.reset(); axis = nullptr; }
+    ParameterSlider* axis = nullptr;
+    double start = 0;
+    std::optional<juce::Slider::ScopedDragNotification> gesture;
+};
+
 // Only change the editor's travel. Host automation keeps the original ranges.
 struct ParameterSlider final : juce::Slider
 {
@@ -32,11 +47,20 @@ struct ParameterSlider final : juce::Slider
              - offset;
     }
 
+    // Only local edits respect neighbouring crossover points. Automation
+    // retains the full range, including crossed values in older projects.
+    double limitEdit(double value) const
+    {
+        return editLimits ? editLimits().clipValue(value) : juce::jlimit(getMinimum(),getMaximum(),value);
+    }
+    double editValue() const { return limitEdit(getValue()); }
+
     void nudge(int direction)
     {
         if (!isEnabled() || isMouseButtonDown()) return;
-        ScopedDragNotification gesture(*this);
-        setValue(getValue() + direction * getInterval(),juce::sendNotificationSync);
+        AxisDrag step;
+        step.begin(*this);
+        step.set(editValue() + direction * getInterval());
     }
 
     void paint(juce::Graphics& g) override
@@ -64,14 +88,46 @@ struct ParameterSlider final : juce::Slider
     {
         if (!isEnabled()) return;
         ScopedDragNotification gesture(*this);
-        setValue(getDoubleClickReturnValue(),juce::sendNotificationSync);
+        setValue(limitEdit(getDoubleClickReturnValue()),juce::sendNotificationSync);
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!isEnabled() || !e.mods.isLeftButtonDown() || e.getNumberOfClicks()!=1) return;
+        if (!e.mods.isShiftDown() && !editLimits) return Slider::mouseDown(e);
+        // Relative movement prevents a Shift-click on a track from jumping.
+        origin = e.position;
+        travel = e.mods.isShiftDown() ? 1000.0f : 170.0f;
+        preciseDrag.begin(*this);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!preciseDrag.axis) return Slider::mouseDrag(e);
+        const auto delta = e.position-origin;
+        const float pixels = isHorizontal() ? delta.x : isVertical() || compact ? -delta.y : delta.x-delta.y;
+        preciseDrag.move(preciseDrag.start+pixels/travel);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (preciseDrag.axis) preciseDrag.end();
+        else Slider::mouseUp(e);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isLeftButtonDown()) resetValue();
     }
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        if (!e.mods.isShiftDown()) return Slider::mouseWheelMove(e,wheel);
-        const float delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY;
-        if (delta != 0 && !e.mods.isAnyMouseButtonDown()) nudge((delta > 0) != wheel.isReversed ? 1 : -1);
+        if (!isEnabled() || e.mods.isAnyMouseButtonDown() || preciseDrag.axis) return;
+        if (!editLimits && !e.mods.isShiftDown()) return Slider::mouseWheelMove(e,wheel);
+        const auto delta = (std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY)
+                           * (wheel.isReversed ? -1 : 1);
+        if (delta==0) return;
+        if (e.mods.isShiftDown()) return nudge(delta>0 ? 1 : -1);
+        AxisDrag step;
+        step.begin(*this);
+        step.move(step.start+delta*0.15);
     }
 
     void paintOverChildren(juce::Graphics& g) override
@@ -84,40 +140,56 @@ struct ParameterSlider final : juce::Slider
     const Key key;
     bool logarithmic = false, compact = false;
     std::function<void()> typeValue;
+    std::function<juce::Range<double>()> editLimits;
+    AxisDrag preciseDrag;
+    juce::Point<float> origin;
+    float travel = 0;
 };
 
-// Preserve the slider's own scale, snapping, host attachment and drag lifetime
-// for custom controls. A click that only selects a point makes no gesture.
-struct AxisDrag
+inline void AxisDrag::begin(ParameterSlider& s)
 {
-    using Slider = juce::Slider;
-    void begin(ParameterSlider& s)
+    end();
+    axis = &s;
+    start = s.valueToProportionOfLength(s.editValue());
+}
+inline void AxisDrag::set(double v)
+{
+    if (!axis || !axis->isEnabled()) return;
+    v = axis->limitEdit(v);
+    if (std::abs(v-axis->editValue()) < axis->getInterval()*0.49999) return;
+    if (!gesture) gesture.emplace(*axis);
+    axis->setValue(v,juce::sendNotificationSync);
+}
+inline void AxisDrag::move(double p)
+{
+    if (axis) set(axis->proportionOfLengthToValue(juce::jlimit(0.0,1.0,p)));
+}
+
+// The paired slider (or EQ graph) is the Tab stop. Enter opens this field.
+struct NumericLabel : juce::Label
+{
+    explicit NumericLabel(Key k) : key(k)
     {
-        end();
-        axis = &s;
-        start = s.valueToProportionOfLength(s.getValue());
+        setEditable(true,true);
+        setWantsKeyboardFocus(false);
     }
-    void set(double v)
+    void editorShown(juce::TextEditor* editor) override
     {
-        if (!axis || !axis->isEnabled()) return;
-        v = juce::jlimit(axis->getMinimum(),axis->getMaximum(),v);
-        if (std::abs(v-axis->getValue()) < axis->getInterval()*0.49999) return;
-        if (!gesture) gesture.emplace(*axis);
-        axis->setValue(v,juce::sendNotificationSync);
+        Label::editorShown(editor);
+        const auto normal = editor->findColour(juce::TextEditor::textColourId);
+        editor->onTextChange = [this,editor,normal]
+        {
+            const auto colour = parseValue(key,editor->getText()) ? normal : juce::Colour(0xffb12e4e);
+            editor->setColour(juce::TextEditor::textColourId,colour);
+            editor->applyColourToAllText(colour);
+        };
     }
-    void move(double p)
-    {
-        if (axis) set(axis->proportionOfLengthToValue(juce::jlimit(0.0,1.0,p)));
-    }
-    void end() { gesture.reset(); axis = nullptr; }
-    ParameterSlider* axis = nullptr;
-    double start = 0;
-    std::optional<Slider::ScopedDragNotification> gesture;
+    const Key key;
 };
 
-struct ValueLabel final : juce::Label
+struct ValueLabel final : NumericLabel
 {
-    explicit ValueLabel(ParameterSlider& s) : slider(s) {}
+    explicit ValueLabel(ParameterSlider& s) : NumericLabel(s.key), slider(s) {}
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (e.mods.isLeftButtonDown() && isEnabled() && !isBeingEdited())
@@ -138,6 +210,10 @@ struct ValueLabel final : juce::Label
         const bool moved = drag.gesture.has_value();
         drag.end();
         if (!moved) Label::mouseUp(e);
+    }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (!isBeingEdited() && !drag.axis) slider.mouseWheelMove(e.getEventRelativeTo(&slider),wheel);
     }
     void visibilityChanged() override { if (!isShowing()) drag.end(); }
     ParameterSlider& slider;

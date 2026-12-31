@@ -50,19 +50,21 @@ struct CompressionCard final : Card
             if (graph) graph->setMode(knee,raw);
             const bool attack = active(fetAttackAuto), release = active(fetReleaseAuto);
             // Keep inactive settings editable so they can be prepared before switching.
-            control(ids.ratio).setEmphasised(!linked && !knee);
-            control(ids.field(fetSlope)).setEmphasised(!knee);
-            control(ids.attack).setEmphasised(!attack);
-            control(ids.release).setEmphasised(!release);
-            control(ids.field(fetKnee)).setEmphasised(!knee);
-            control(ids.field(fetGain)).setEmphasised(!gain);
-            control(ids.field(fetKneeMulti)).setEmphasised(knee);
-            control(ids.field(fetMaxAttack)).setEmphasised(attack);
-            control(ids.field(fetMaxRelease)).setEmphasised(release);
-            control(ids.field(fetCrest)).setEmphasised(attack || release);
-            control(ids.field(fetAdapt)).setEmphasised(gain || knee);
-            switches[0]->emphasised = !linked && !knee;
-            switches[5]->emphasised = gain;
+            control(ids.ratio).setEmphasised(!linked && !knee,
+                knee ? u8"关闭自动拐点后生效" : u8"开启独立压缩比后生效");
+            control(ids.field(fetSlope)).setEmphasised(!knee,u8"关闭自动拐点后生效");
+            control(ids.attack).setEmphasised(!attack,u8"关闭自动启动后生效");
+            control(ids.release).setEmphasised(!release,u8"关闭自动释放后生效");
+            control(ids.field(fetKnee)).setEmphasised(!knee,u8"关闭自动拐点后生效");
+            control(ids.field(fetGain)).setEmphasised(!gain,u8"关闭自动补偿后生效");
+            control(ids.field(fetKneeMulti)).setEmphasised(knee,u8"开启自动拐点后生效");
+            control(ids.field(fetMaxAttack)).setEmphasised(attack,u8"开启自动启动后生效");
+            control(ids.field(fetMaxRelease)).setEmphasised(release,u8"开启自动释放后生效");
+            control(ids.field(fetCrest)).setEmphasised(attack || release,u8"开启自动启动或自动释放后生效");
+            control(ids.field(fetAdapt)).setEmphasised(gain || knee,u8"开启自动补偿或自动拐点后生效");
+            switches[0]->setEmphasised(!linked && !knee,
+                knee ? u8"关闭自动拐点后生效" : u8"开启独立压缩比后生效");
+            switches[5]->setEmphasised(gain,u8"开启自动补偿后生效");
             repaint();
         }));
     }
@@ -92,7 +94,7 @@ struct CompressionCard final : Card
         if (graph)
         {
             graph->setTitle(tr(*this,u8"输入与输出 · 补偿前"));
-            graph->setTooltip(tr(*this,u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比"));
+            graph->setTooltip(tr(*this,u8"输入与输出 · 补偿前"));
         }
         for (auto* sw : switches)
         {
@@ -135,6 +137,10 @@ struct SplitCard final : Card
           count(*state.getParameter(defs[multiBands].id),[this](float value)
           {
               const int n = value>0.5f ? 5 : 3;
+              // Keep the same low, mid or high band when the grid changes.
+              // Both intermediate bands fold into mid on the three-band grid.
+              const int band = bandIndex(picker.count,picker.selected);
+              picker.selected = n==5 ? band : (band==0 ? 0 : band==4 ? 2 : 1);
               graph.configure(n);
               picker.setCount(n);
               for (auto* c : controls)
@@ -144,7 +150,7 @@ struct SplitCard final : Card
           }),
           separate(*state.getParameter(defs[independentRatios].id),[this](float v)
           {
-              control(triRatio).setEmphasised(v<=0.5f);
+              control(triRatio).setEmphasised(v<=0.5f,u8"关闭独立压缩比后生效");
           })
     {
         headerLimit = 209;
@@ -153,7 +159,12 @@ struct SplitCard final : Card
         picker.maxWidth = 99;
         addAndMakeVisible(picker);
         for (int i=0; i<5; ++i)
-            addChildComponent(bands.add(new CompressionCard(state,multiKeys[i],i)));
+        {
+            auto* band = bands.add(new CompressionCard(state,multiKeys[i],i));
+            addChildComponent(band);
+            band->toggle->button.onClick = [this,band]{ band->repaint(); picker.repaint(); };
+        }
+        picker.isOn = [this](int i){ return bands[bandIndex(picker.count,i)]->toggle->button.getToggleState(); };
         picker.describe = [this](int i)
         {
             const String names[] {u8"低频",u8"中低频",u8"中频",u8"中高频",u8"高频"};
@@ -165,19 +176,20 @@ struct SplitCard final : Card
             for (int i=0; i<n-1; ++i)
             {
                 const Key k = crossoverKey(n,i);
-                control(k).displayedValue = [this,n,i]
+                control(k).slider.editLimits = [this,n,i]
                 {
                     Values v {};
-                    for (int j=0; j<=i; ++j)
+                    for (int j=0; j<n-1; ++j)
                     {
                         auto id = crossoverKey(n,j);
                         v[id] = (float)control(id).slider.getValue();
                     }
-                    return crossover(v,n,i);
+                    return Range<double>(i>0 ? crossover(v,n,i-1)+1 : 20,
+                                         i<n-2 ? crossover(v,n,i+1)-1 : 20000);
                 };
-                control(k).slider.onValueChange = [this,n,i]
+                control(k).slider.onValueChange = [this,n]
                 {
-                    for (int j=i; j<n-1; ++j) control(crossoverKey(n,j)).refresh();
+                    for (int j=0; j<n-1; ++j) control(crossoverKey(n,j)).translateControl();
                     graph.repaint();
                 };
             }

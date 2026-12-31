@@ -377,6 +377,17 @@ void bindingTests(Processor& fx, Component& editor)
         else
         {
             ++sliders;
+            // Put adjacent splits at the ends to exercise the full legal range
+            // of each local editor without crossing a neighbouring band.
+            if (k>=split3a && k<=split5d)
+            {
+                const int n = k<split5a ? 3 : 5;
+                for (int j=0; j<n-1; ++j)
+                {
+                    const auto other = crossoverKey(n,j);
+                    if (other!=k) setValue(fx.state,other,other<k ? defs[other].min : defs[other].max);
+                }
+            }
             auto* slider = dynamic_cast<Slider*>(widget);
             auto* field = dynamic_cast<Label*>(find(editor,id+"Value"));
             check(slider && field && field->isEditableOnSingleClick() && slider->getWantsKeyboardFocus(),
@@ -835,6 +846,13 @@ void editorTests(Processor& fx, bool screenshots)
         check(fx.readValues()==enabled,"Sample rate changed effect settings");
     }
     std::cout << "VHE, crossfeed and speaker controls passed sample rate changes" << std::endl;
+    auto& master = *dynamic_cast<ui::ParameterSlider*>(find(*editor,"output"));
+    GestureCount closing(*fx.state.getParameter("output"));
+    const int precise = ModifierKeys::shiftModifier | ModifierKeys::leftButtonModifier;
+    master.mouseDown(pointerAt(master,{12,9},precise));
+    master.mouseDrag(pointerAt(master,{62,9},precise));
+    editor.reset();
+    check(closing.complete(1),"Closing the editor left a fine adjustment open");
     std::cout << "Editor, seven pages, nine views and " << numKeys << " parameter bindings passed" << std::endl;
 }
 }

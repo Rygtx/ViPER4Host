@@ -687,6 +687,8 @@ void reachabilityTests(Processor& fx,Component& editor,bool screenshots)
                     }
                 }
                 set(triOn,1);
+                set(compLowOn,1);
+                set(compHighOn,1);
                 set(compHighAttackAuto,1);
                 set(compHighGainAuto,1);
                 if (screenshots)
