@@ -2,12 +2,13 @@
 #include "Parameters.h"
 #include "Correction.h"
 #include "SpectrumTap.h"
+#include <viper/effects/SoftwareLimiter.h>
 
 class ViPER;
 
 namespace viperhost
 {
-class Processor final : public juce::AudioProcessor
+class Processor final : public juce::AudioProcessor, private State::Listener
 {
 public:
     Processor();
@@ -51,13 +52,19 @@ private:
     static constexpr int block = 256;
     void render(juce::AudioBuffer<float>&, bool);
     void configure(const Values&);
+    void parameterChanged(const juce::String&, float) override;
     std::array<std::atomic<float>*, numKeys> raw {};
+    std::atomic<unsigned> parameterRevision { 0 };
+    unsigned appliedRevision = 0;
+    Values activeValues {};
     std::unique_ptr<ViPER> engine;
     std::vector<float> frames;
     std::array<std::array<float, latency>, 2> dry {};
     int writeIndex = 0;
     juce::SmoothedValue<float> wetMix;
     juce::SmoothedValue<float> trim;
+    float leftScale = 1, rightScale = 1;
+    std::array<SoftwareLimiter, 2> limiters;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };
 }

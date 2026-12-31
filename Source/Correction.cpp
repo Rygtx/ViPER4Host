@@ -1,9 +1,8 @@
 #include "Correction.h"
+#include "ImpulseResponse.h"
 #include <juce_audio_formats/juce_audio_formats.h>
-#include <viper/effects/Convolver.h>
 #include <viper/effects/VHE.h>
 #include <viper/effects/ViPERDDC.h>
-#include <viper/utils/Crc32.h>
 #include <charconv>
 
 namespace viperhost
@@ -27,26 +26,44 @@ struct Impulse
         rate = roundToInt(reader->sampleRate);
         AudioBuffer<float> data((int)reader->numChannels,size);
         if (!reader->read(&data,0,size,0,true,true)) return false;
-        std::vector<float> samples;
-        samples.reserve(size*reader->numChannels);
         bool nonZero = false;
-        for (int i=0; i<size; ++i)
-            for (int ch=0; ch<data.getNumChannels(); ++ch)
+        for (int ch=0; ch<data.getNumChannels(); ++ch)
+            for (int i=0; i<size; ++i)
             {
                 const float x = data.getSample(ch,i);
                 if (!std::isfinite(x) || std::abs(x)>100) return false;
                 nonZero |= x!=0;
-                samples.push_back(x);
             }
-        if (!nonZero) return false;
-        effect.SetSamplingRate(rate);
-        effect.PrepareKernelBuffer((uint32_t)samples.size(),reader->numChannels,false);
-        effect.SetKernelBuffer(samples.data(),(uint32_t)samples.size());
-        effect.CommitKernelBuffer((uint32_t)samples.size(),
-            Crc32(reinterpret_cast<const uint8_t*>(samples.data()),(uint32_t)samples.size()*sizeof(float)),1);
-        return effect.GetKernelID()==1;
+        return nonZero && left.prepare(data.getReadPointer(0),size)
+                       && right.prepare(data.getReadPointer(data.getNumChannels()-1),size);
     }
-    Convolver effect;
+
+    void process(float* audio, int n, bool enable, float cross)
+    {
+        if (!enable)
+        {
+            active = false;
+            return;
+        }
+        if (!active)
+        {
+            left.reset();
+            right.reset();
+            active = true;
+        }
+        left.process(audio,0,n);
+        right.process(audio,1,n);
+        if (cross>0)
+            for (int i=0; i<2*n; i+=2)
+            {
+                const float l = audio[i], r = audio[i+1];
+                audio[i] = l + cross*(r-l);
+                audio[i+1] = r + cross*(l-r);
+            }
+    }
+
+    ImpulseResponse left, right;
+    bool active = false;
     int rate = 0;
 };
 
@@ -103,7 +120,7 @@ struct Slot
         {
             const SpinLock::ScopedLockType lock(exchange);
             pending.swap(next);
-            dirty = true;
+            dirty.store(true,std::memory_order_release);
         }
         metadata = {name,rate};
         bytes = std::move(data);
@@ -111,16 +128,17 @@ struct Slot
     }
     T* acquire()
     {
+        if (!dirty.load(std::memory_order_acquire)) return active.get();
         const SpinLock::ScopedTryLockType lock(exchange);
-        if (lock.isLocked() && dirty)
+        if (lock.isLocked())
         {
             active.swap(pending);
-            dirty = false;
+            dirty.store(false,std::memory_order_relaxed);
         }
         return active.get();
     }
     SpinLock exchange;
-    bool dirty = false;
+    std::atomic<bool> dirty {false};
     std::unique_ptr<T> active,pending;
     Correction::Info metadata;
     MemoryBlock bytes;
@@ -207,13 +225,15 @@ void Correction::prepare(int hz)
         fx = std::make_unique<VHE>();
         fx->SetSamplingRate(hz);
         fx->SetEffectLevel(i);
+        fx->SetEnable(true); // Load this bank once, outside the audio callback.
+        fx->SetEnable(false);
     }
     reset();
 }
 
 void Correction::reset()
 {
-    if (auto* ir = impl->ir.acquire()) ir->effect.Reset();
+    if (auto* ir = impl->ir.acquire()) ir->active = false;
     if (auto* ddc = impl->ddc.acquire()) ddc->effect.Reset();
     if (impl->level>=0) impl->surround[impl->level]->SetEnable(false);
     impl->level = -1;
@@ -222,11 +242,7 @@ void Correction::reset()
 void Correction::process(float* audio,int n,const Values& v)
 {
     if (auto* ir = impl->ir.acquire())
-    {
-        ir->effect.SetEnable(v[irOn]!=0 && ir->rate==impl->hz);
-        ir->effect.SetCrossChannel(v[irCross]*0.01f);
-        ir->effect.Process(audio,audio,n);
-    }
+        ir->process(audio,n,v[irOn]!=0 && ir->rate==impl->hz,v[irCross]*0.01f);
     if (!supportsProfile(impl->hz)) return;
     const int next = v[vheOn]!=0 ? (int)v[vheLevel] : -1;
     if (next!=impl->level)

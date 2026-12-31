@@ -5,6 +5,7 @@
 #include "Spectrum.h"
 #include <viper/utils/MultiBiquad.h>
 #include <viper/utils/MinPhaseIIRCoeffs.h>
+#include <chrono>
 #include <complex>
 #include <iostream>
 #include <stdexcept>
@@ -256,6 +257,103 @@ void audioTests(Processor& fx)
             check(fx.readValues()[filterQ]==8, "Shelf changed the host Q value");
         }
     defaults(fx.state);
+}
+
+void limiterTests()
+{
+    // Independent reference: rescan the entire lookahead for every output.
+    // ViPER uses a fixed 44.1 kHz release coefficient at all host rates.
+    SoftwareLimiter limiter;
+    const float release = 1.0f-std::exp(-1.0f/(0.080f*44100.0f));
+    Random rng(756);
+    float error = 0;
+    for (int count : {777,16384})
+    {
+        limiter.Reset();
+        std::array<float,Processor::latency> window {};
+        float envelope = 1;
+        for (int i=0; i<count; ++i)
+        {
+            const float gate = (i/199)%2 ? 1.0f : 0.375f;
+            limiter.SetGate(gate);
+            float x = (rng.nextFloat()-0.5f)*((i/1024)%2 ? 0.2f : 3.0f);
+            if (i%2048==255 || i%2048==256) x = -4.0f;
+            if (i%2048==0) x = std::numeric_limits<float>::infinity();
+            float peak = 0;
+            for (float y : window) peak = std::max(peak,std::abs(y));
+            envelope = std::min(peak>gate ? gate/peak : 1.0f,envelope+release*(1-envelope));
+            const float expected = window[i%window.size()]*envelope;
+            window[i%window.size()] = std::isfinite(x) ? x : 0;
+            const float actual = limiter.Process(x);
+            check(std::isfinite(actual) && std::abs(actual)<=gate+1.0e-6f,"Limiter exceeded ceiling");
+            error = std::max(error,std::abs(expected-actual));
+        }
+    }
+    check(error<1.0e-6f,"Limiter differs from sliding peak reference");
+    std::cout << "Limiter vs full-window scan, max error " << error << std::endl;
+}
+
+void gainAutomationTests(Processor& fx)
+{
+    defaults(fx.state);
+    fx.prepareToPlay(48000,512);
+    MidiBuffer midi;
+    MemoryBlock unity;
+    fx.getStateInformation(unity);
+    constexpr int ramp = 720; // 15 ms at 48 kHz
+    constexpr int length = ramp+Processor::latency+300;
+    const float target = Decibels::decibelsToGain(-18.0f);
+    for (int chunk : {512,37,1})
+    {
+        fx.reset();
+        setValue(fx.state,output,-18);
+        AudioBuffer<float> audio(2,length);
+        for (int ch=0; ch<2; ++ch)
+            std::fill_n(audio.getWritePointer(ch),length,0.25f);
+        for (int pos=0; pos<length; pos+=chunk)
+        {
+            AudioBuffer<float> view(audio.getArrayOfWritePointers(),2,pos,std::min(chunk,length-pos));
+            fx.processBlock(view,midi);
+        }
+        float error = 0;
+        for (int i=0; i<length; ++i)
+        {
+            const int t = i-Processor::latency;
+            const float expected = t<0 ? 0 : 0.25f*(1+(target-1)*std::min(1.0f,(t+1)/(float)ramp));
+            for (int ch=0; ch<2; ++ch)
+                error = std::max(error,std::abs(audio.getSample(ch,i)-expected));
+        }
+        check(error<5.0e-6f,"Output ramp error "+String(error,8)+" at block size "+String(chunk));
+
+        // Restore with playback running, without a host reset.
+        fx.setStateInformation(unity.getData(),(int)unity.getSize());
+        std::fill_n(audio.getWritePointer(0),length,0.25f);
+        fx.processBlock(audio,midi);
+        check(std::abs(audio.getSample(0,length-1)-0.25f)<1.0e-6f,"Live restore missed output gain");
+    }
+
+    setValue(fx.state,output,6);
+    setValue(fx.state,channelOn,1);
+    setValue(fx.state,pan,25);
+    setValue(fx.state,leftGain,-6);
+    setValue(fx.state,rightGain,3);
+    setValue(fx.state,ceiling,-6);
+    fx.reset();
+    AudioBuffer<float> audio(2,512);
+    audio.clear();
+    audio.setSample(0,0,0.5f);
+    audio.setSample(1,0,0.5f);
+    fx.processBlock(audio,midi);
+    check(std::abs(audio.getSample(0,Processor::latency)-0.375f)<1.0e-6f
+          && std::abs(audio.getSample(1,Processor::latency)-Decibels::decibelsToGain(-6.0f))<1.0e-6f,
+          "Gain and pan must precede independent lookahead limiters");
+    defaults(fx.state);
+    fx.reset();
+    audio.clear();
+    audio.setSample(0,0,1.0e9f);
+    fx.processBlock(audio,midi);
+    check(std::abs(audio.getSample(0,Processor::latency)-1.0f)<1.0e-6f,"Wet endpoint lost limiter output");
+    std::cout << "Sample-accurate output ramp, live restore, pan and limiter passed" << std::endl;
 }
 
 Component* find(Component& parent, const String& id)
@@ -736,6 +834,7 @@ void previewAudio(Processor& fx)
     check(fx.peaks[0].load()==0,"Meter timer did not run");
 }
 
+#include "ConvolutionTests.inc"
 #include "ParameterCoverage.inc"
 #include "InteractionTests.inc"
 
@@ -862,12 +961,20 @@ try
 {
     juce::ScopedJuceInitialiser_GUI gui;
     viperhost::Processor processor;
+    if (argc > 1 && juce::String(argv[1]) == "--benchmark")
+    {
+        benchmark(processor);
+        return 0;
+    }
     defaultTests(processor);
     audioTests(processor);
+    limiterTests();
+    gainAutomationTests(processor);
     bassDefaultTests(processor);
     levelDefaultTests(processor);
     bankAudioTests(processor);
     fileTests(processor);
+    convolutionTests(processor);
     tapTests();
     spectrumTests(processor);
     editorTests(processor,argc > 1 && juce::String(argv[1]) == "--screenshots");

@@ -45,11 +45,23 @@ Processor::Processor() : AudioProcessor(BusesProperties()
     .withOutput("Output", juce::AudioChannelSet::stereo(), true)), frames(block * 2)
 {
     for (int i = 0; i < numKeys; ++i)
+    {
         raw[i] = state.getRawParameterValue(defs[i].id);
+        state.addParameterListener(defs[i].id,this);
+    }
     setLatencySamples(latency);
 }
 
-Processor::~Processor() = default;
+Processor::~Processor()
+{
+    for (const auto& d : defs) state.removeParameterListener(d.id,this);
+}
+
+void Processor::parameterChanged(const juce::String&, float)
+{
+    // APVTS publishes the raw value before calling its listeners.
+    parameterRevision.fetch_add(1,std::memory_order_release);
+}
 
 bool Processor::isBusesLayoutSupported(const BusesLayout& layout) const
 {
@@ -107,13 +119,16 @@ void Processor::releaseResources()
 void Processor::reset()
 {
     correction.reset();
-    const auto v = readValues();
+    appliedRevision = parameterRevision.load(std::memory_order_acquire);
+    activeValues = readValues();
+    const auto& v = activeValues;
     spectrum.reset();
     dry = {};
     writeIndex = 0;
     for (auto& p : peaks) p.store(0);
     trim.setCurrentAndTargetValue(gain(v[output]));
     wetMix.setCurrentAndTargetValue(mixTarget(v));
+    for (auto& limiter : limiters) limiter.Reset();
     if (engine)
     {
         engine->ResetAllEffects();
@@ -130,14 +145,11 @@ void Processor::configure(const Values& v)
     const auto percent = [&v](Key k) { return v[k] * 0.01f; };
     const auto& last = engine->CurrentParams();
     viper::ViPERParams p;
-    p.master_limiter.threshold = gain(v[ceiling]);
-    p.master_limiter.output_volume = trim.getCurrentValue();
-    if (on(channelOn))
-    {
-        p.master_limiter.channel_pan = percent(pan);
-        p.master_limiter.left_gain = gain(v[leftGain]);
-        p.master_limiter.right_gain = gain(v[rightGain]);
-    }
+    const float gate = gain(v[ceiling]);
+    for (auto& limiter : limiters) limiter.SetGate(gate);
+    const float balance = percent(pan);
+    leftScale = on(channelOn) ? gain(v[leftGain])*(1.0f-std::max(balance,0.0f)) : 1.0f;
+    rightScale = on(channelOn) ? gain(v[rightGain])*(1.0f+std::min(balance,0.0f)) : 1.0f;
     p.bass = { on(bassOn), (int) v[bassMode], (uint32_t) v[bassFreq], v[bassGain], on(bassAntiPop) };
     p.bass_mono = { on(monoOn), (int) v[monoMode], (uint32_t) v[monoFreq], v[monoGain], on(monoAntiPop) };
     p.psychoacoustic_bass = { on(psyOn), (uint32_t) v[psyCut], percent(psyIntensity),
@@ -187,7 +199,6 @@ void Processor::configure(const Values& v)
     p.speaker_correction.enable = on(speakerOn);
 
     // Many upstream setters reset filter history. Touch only the groups that changed.
-    if (!(p.master_limiter == last.master_limiter)) engine->ApplyMasterLimiter(p.master_limiter);
     if (!(p.bass == last.bass)) engine->ApplyBass(p.bass);
     if (!(p.bass_mono == last.bass_mono)) engine->ApplyBassMono(p.bass_mono);
     if (!(p.psychoacoustic_bass == last.psychoacoustic_bass)) engine->ApplyPsychoacousticBass(p.psychoacoustic_bass);
@@ -224,16 +235,26 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
 {
     juce::ScopedNoDenormals noDenormals;
     if (buffer.getNumChannels() == 0 || buffer.getNumSamples() == 0) return;
-    const auto values = readValues();
-    if (engine) configure(values);
-    wetMix.setTargetValue(mixTarget(values));
-    if (engine) trim.setTargetValue(gain(values[output]));
+    // Snapshot the revision before reading parameters. Edits concurrent with
+    // this read will be picked up again at the next block boundary.
+    const auto revision = parameterRevision.load(std::memory_order_acquire);
+    if (revision != appliedRevision)
+    {
+        activeValues = readValues();
+        appliedRevision = revision;
+        wetMix.setTargetValue(mixTarget(activeValues));
+        if (engine)
+        {
+            trim.setTargetValue(gain(activeValues[output]));
+            configure(activeValues);
+        }
+    }
     float peak[2] {};
     auto* l = buffer.getWritePointer(0);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
     for (int start = 0; start < buffer.getNumSamples();)
     {
-        const int n = juce::jmin(trim.isSmoothing() ? 32 : block, buffer.getNumSamples() - start);
+        const int n = juce::jmin(block, buffer.getNumSamples() - start);
         for (int i = 0; i < n; ++i)
         {
             frames[i * 2] = finite(l[start + i]);
@@ -241,16 +262,18 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
         }
         if (engine)
         {
-            if (trim.isSmoothing())
-            {
-                auto master = engine->CurrentParams().master_limiter;
-                master.output_volume = trim.skip(n);
-                engine->ApplyMasterLimiter(master);
-            }
             // Same input stage order as ViPER::Process. Their file data and
             // five VHE kernels can be prepared independently of the main chain.
-            correction.process(frames.data(),n,values);
+            correction.process(frames.data(),n,activeValues);
             engine->Process(frames, (uint32_t) n);
+            // Keep the master stage after all effects. Advancing the ramp once
+            // per stereo pair avoids both 32-frame steps and extra DSP calls.
+            for (int i = 0; i < n; ++i)
+            {
+                const float scale = trim.getNextValue();
+                frames[2*i] = limiters[0].Process(frames[2*i]*scale*leftScale);
+                frames[2*i+1] = limiters[1].Process(frames[2*i+1]*scale*rightScale);
+            }
         }
         for (int i = 0; i < n; ++i)
         {
@@ -261,8 +284,10 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
             dry[0][writeIndex] = finite(l[j]);
             dry[1][writeIndex] = r ? finite(r[j]) : dry[0][writeIndex];
             writeIndex = (writeIndex + 1) % latency;
-            const float a = dl + w * (finite(frames[i * 2]) - dl);
-            const float b = dr + w * (finite(frames[i * 2 + 1]) - dr);
+            // Keep the fully wet endpoint exact even when the dry sample is
+            // much larger than the limited output.
+            const float a = (1.0f-w)*dl + w*finite(frames[i * 2]);
+            const float b = (1.0f-w)*dr + w*finite(frames[i * 2 + 1]);
             l[j] = r ? a : (a + b) * 0.5f;
             if (r) r[j] = b;
             peak[0] = std::max(peak[0], std::abs(l[j]));

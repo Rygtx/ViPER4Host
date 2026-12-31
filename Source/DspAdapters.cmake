@@ -1,5 +1,16 @@
 # Keep the pinned submodule clean. Compile only these translation units from
 # build-tree copies, using the same headers and classes as the rest of ViPERDSP.
+function(replace_dsp_range first after replacement)
+    string(FIND "${contents}" "${first}" begin)
+    string(FIND "${contents}" "${after}" end)
+    if(begin LESS 0 OR end LESS_EQUAL begin)
+        message(FATAL_ERROR "Check ViPERDSP adapter for ${src} at ${first}")
+    endif()
+    string(SUBSTRING "${contents}" 0 ${begin} head)
+    string(SUBSTRING "${contents}" ${end} -1 tail)
+    set(contents "${head}${replacement}${tail}" PARENT_SCOPE)
+endfunction()
+
 function(adapt_dsp rel)
     set(src "viper/${rel}.cpp")
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/extern/ViPERDSP/${src}")
@@ -19,6 +30,10 @@ function(adapt_dsp rel)
         string(REPLACE "kGainChangeThreshold = 0.1f;" "kGainChangeThreshold = 0.01f;"
                contents "${contents}")
     elseif(rel STREQUAL "ViPER")
+        # Processor applies the master gain per sample, then uses ViPER's
+        # SoftwareLimiter itself. Keep exactly one lookahead delay in the path.
+        replace_dsp_range("        if (frame_scale_ != 1.0) {"
+                          "        if (!adaptive_buffer_.PopFrames(buffer.data(), tmp_buf_size))" "")
         # Bass setters are grouped. A moving gain must not restart the
         # anti-pop ramp every block. Mode changes already reset the ramp.
         foreach(group bass bass_mono)
@@ -26,6 +41,26 @@ function(adapt_dsp rel)
                 "    if (!p.anti_pop || !last_applied_.${group}.anti_pop || !last_applied_.${group}.enable)\n        viper_${group}_.SetAntiPop(p.anti_pop);"
                 contents "${contents}")
         endforeach()
+    elseif(rel STREQUAL "effects/SoftwareLimiter")
+        # The peak is over the 256 samples BEFORE the incoming one. Reuse
+        # the tree storage for suffix maxima and a running prefix maximum.
+        # Leave the gate, gain envelope and delayed output unchanged.
+        replace_dsp_range("    const float window_peak =" "    const float target_gain =" [=[
+    float& prefix = arr512_[kLookahead];
+    if (wi == 0) {
+        prefix = 0.0f;
+        float peak = 0.0f;
+        for (uint32_t i = kLookahead; i-- > 0;) {
+            peak = std::max(peak, std::fabs(arr256_[i]));
+            arr512_[i] = peak;
+        }
+    }
+    const float window_peak = std::max(prefix, arr512_[wi]);
+    prefix = std::max(prefix, std::fabs(sample));
+
+]=])
+        replace_dsp_range("    uint32_t node = kLookahead" "    arr256_[wi] = sample;" "")
+        string(PREPEND contents "#include <algorithm>\n")
     elseif(rel STREQUAL "effects/ViPERBass" OR rel STREQUAL "effects/ViPERBassMono")
         # Restoring coefficients alone does not clear the low-pass delay elements.
         if(rel STREQUAL "effects/ViPERBass")
@@ -35,10 +70,17 @@ function(adapt_dsp rel)
         endif()
         string(REPLACE "polyphase_.Reset();" "polyphase_.Reset();\n    ${clear}" contents "${contents}")
     elseif(rel STREQUAL "effects/VHE")
-        # All five kernels are prepared in advance. Enabling a bank needs
-        # only a history reset, not another kernel load on the audio thread.
+        # The host submits at most 256 frames. Avoid repeating an 8192-point
+        # transform on every partial block of a 4096-tap headphone kernel.
+        string(REPLACE "gain, arr_size, 4096);" "gain, arr_size, 128);" contents "${contents}")
+        # ViPER also owns a permanently disabled VHE. Don't load kernels
+        # for it during transport resets or for intermediate bank settings.
+        string(REPLACE "    if (effect_level_ > 4) {"
+               "    if (!enable_) return;\n    if (effect_level_ > 4) {" contents "${contents}")
+        # Correction prepares each bank by enabling it once before playback.
+        # Subsequent switches reset only the history.
         string(REPLACE "if (enable_) {\n            Reset();"
-               "if (enable_) {\n            conv_left_.Reset();\n            conv_right_.Reset();"
+               "if (enable_ && !conv_left_.InstanceUsable()) {\n            Reset();\n        } else if (enable_) {\n            conv_left_.Reset();\n            conv_right_.Reset();"
                contents "${contents}")
     elseif(rel STREQUAL "utils/MinPhaseIIRCoeffs")
         # Allocate the maximum bank once instead of allocating on automation.
@@ -49,23 +91,17 @@ function(adapt_dsp rel)
     elseif(rel STREQUAL "utils/Polyphase")
         # Pure Bass+ normally queues 1008 frames and lets shorter requests
         # pass unfiltered until the queue fills. Stream the same 63-tap FIR.
-        string(FIND "${contents}" "    if (wave_buffer1_.PushSamples" begin)
-        string(FIND "${contents}" "void Polyphase::Reset()" end)
-        string(SUBSTRING "${contents}" 0 ${begin} head)
-        string(SUBSTRING "${contents}" ${end} -1 tail)
-        set(contents "${head}    fir1_.FilterSamplesInterleaved(samples, size, 2);
+        replace_dsp_range("    if (wave_buffer1_.PushSamples" "void Polyphase::Reset()" [=[
+    fir1_.FilterSamplesInterleaved(samples, size, 2);
     fir2_.FilterSamplesInterleaved(samples + 1, size, 2);
     return size;
 }
 
-${tail}")
+]=])
     elseif(rel STREQUAL "utils/FIR")
         # Retain the last N-1 actual samples, including history across tiny blocks.
-        string(FIND "${contents}" "    for (uint32_t i = 0; i < size;" begin)
-        string(FIND "${contents}" "void FIR::Reset()" end)
-        string(SUBSTRING "${contents}" 0 ${begin} head)
-        string(SUBSTRING "${contents}" ${end} -1 tail)
-        set(contents "${head}    const auto history = coeffs_size_ - 1;
+        replace_dsp_range("    for (uint32_t i = 0; i < size;" "void FIR::Reset()" [=[
+    const auto history = coeffs_size_ - 1;
     auto* data = offset_block_.data();
     for (uint32_t start = 0; start < size; start += block_length_) {
         const auto n = std::min(block_length_, size - start);
@@ -80,7 +116,7 @@ ${tail}")
     }
 }
 
-${tail}")
+]=])
     endif()
     if(contents STREQUAL original)
         message(FATAL_ERROR "Check ViPERDSP adapter for ${src}")
@@ -96,6 +132,7 @@ endfunction()
 adapt_dsp(ViPER)
 adapt_dsp(effects/DynamicEQ)
 adapt_dsp(effects/LUFSTargeting)
+adapt_dsp(effects/SoftwareLimiter)
 adapt_dsp(effects/VHE)
 adapt_dsp(effects/ViPERBass)
 adapt_dsp(effects/ViPERBassMono)
