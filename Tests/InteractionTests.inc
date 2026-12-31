@@ -84,8 +84,12 @@ void interactionTests(Processor& fx,Component& editor)
         check(switched==fx.readValues() && std::abs(get(middle)-6)<0.01f,"EQ stroke crossed banks");
     }
     defaults(fx.state);
-    set(dynamicBands,2);
     auto& plot = *dynamic_cast<ui::FilterPlot*>(find(editor,"filterPlot"));
+    set(dynamicBands,9);
+    for (int i=0; i<10; ++i)
+        check(plot.nodeAt(plot.position(i).roundToInt().toFloat())==i,
+              "Cannot select default dynamic EQ node "+String(i+1));
+    set(dynamicBands,2);
     const auto before = fx.readValues();
     const auto ghost = plot.position(1);
     plot.mouseDown(pointerAt(plot,ghost));
@@ -93,7 +97,7 @@ void interactionTests(Processor& fx,Component& editor)
     const Point<float> endpoint {plot.xFor(320),plot.yFor(6)};
     plot.mouseDrag(pointerAt(plot,endpoint));
     plot.mouseUp(pointerAt(plot,endpoint));
-    check(get(dyn2Freq)==320 && std::abs(get(dyn2Gain)-6)<0.001 && get(filterFreq)==3000,
+    check(get(dyn2Freq)==320 && std::abs(get(dyn2Gain)-6)<0.001 && get(filterFreq)==before[filterFreq],
           "First drag on another dynamic band was lost");
 
     for (auto k : {spectrumFreq,tubeDrive,bassFreq,monoFreq,psyCut,widen})
@@ -124,11 +128,14 @@ void interactionTests(Processor& fx,Component& editor)
     check(get(imageLow)==400 && get(imageHigh)==4000,"Stereo split did not clamp");
     const float x = 0.5f*(width.edge(0)+width.edge(1));
     drag(width,{x,mid},{x,mid-100});
-    check(get(midWidth)==200 && get(lowWidth)==85 && get(highWidth)==125,"Width edit hit wrong band");
+    check(get(midWidth)==200 && get(lowWidth)==100 && get(highWidth)==100,"Width edit hit wrong band");
 
     click("tab4");
     click("compressionFet");
     auto& fet = *dynamic_cast<ui::CompressionPlot*>(find(editor,"compressionPlot"));
+    check(std::abs(fet.outputAt(-18)+18)<0.001 && std::abs(fet.outputAt(-15)+17)<0.001,
+          "FET hard knee or 3:1 slope incorrect");
+    set(fetKnee,4);
     check(std::abs(fet.outputAt(0)+12)<0.001 && std::abs(fet.outputAt(-18)+18+1.0/3)<0.001,
           "FET response or knee incorrect");
     drag(fet,{fet.xFor(-18),60},{fet.xFor(-30),60});

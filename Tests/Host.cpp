@@ -29,16 +29,27 @@ try
     std::cout << fx.getName() << ", " << fx.getParameters().size() << " parameters, "
               << fx.getLatencySamples() << " samples latency" << std::endl;
     check(fx.getLatencySamples() == 256, "Unexpected latency");
-    constexpr int parameterCount = 0
-        #define KNOB(...) +1
-        #define CHOICE(...) +1
-        #define SWITCH(...) +1
+    // VST3 may present parameters in a different order. Match switches by host name.
+    constexpr const char* switches[] {
+        #define SWITCH(k,n,...) n,
+        #define KNOB(...) nullptr,
+        #define CHOICE(...) nullptr,
         #include "../Source/ParameterList.inc"
         #undef SWITCH
-        #undef CHOICE
         #undef KNOB
-        ;
+        #undef CHOICE
+    };
+    constexpr int parameterCount = (int)std::size(switches);
     check(fx.getParameters().size() == parameterCount,"Unexpected parameter count");
+    for (auto* name : switches)
+    {
+        if (!name) continue;
+        juce::AudioProcessorParameter* p = nullptr;
+        for (auto* candidate : fx.getParameters())
+            if (candidate->getName(64)==name) { p=candidate; break; }
+        check(p && p->getValue()==0,
+              "Missing or enabled initial switch " + juce::String(name));
+    }
     // VST2 does not expose reliable parameter defaults. Capture a fresh instance.
     std::vector<float> initial;
     for (auto* p : fx.getParameters()) initial.push_back(p->getValue());
@@ -60,6 +71,9 @@ try
     check(order != nullptr,"Harmonic order missing");
     if (juce::String(argv[1]) == "VST3")
     {
+        for (auto* p : fx.getParameters())
+            check(std::abs(p->getDefaultValue()-p->getValue())<1.0e-5f,
+                  "Initial value differs from VST3 default " + p->getName(64));
         check(order->isDiscrete() && order->getNumSteps()==4,"Host did not receive four harmonic orders");
         for (int i=0; i<4; ++i)
             check(order->getText(i/3.0f,16) == juce::String(i+2),"Wrong harmonic order text");

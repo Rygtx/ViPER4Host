@@ -73,6 +73,69 @@ void defaults(State& state)
     for (int i=0;i<numKeys;++i) setValue(state,(Key)i,defs[i].initial);
 }
 
+void defaultTests(Processor& fx)
+{
+    static_assert(numKeys==359);
+    auto v = fx.readValues();
+    int switches = 0;
+    StringArray ids;
+    for (int i=0; i<numKeys; ++i)
+    {
+        const auto& d = defs[i];
+        check(!ids.contains(d.id),"Duplicate parameter " + String(d.id));
+        ids.add(d.id);
+        auto* p = fx.state.getParameter(d.id);
+        // The state adapter leaves raw values unsnapped on construction.
+        // A skewed frequency can be a few float ULPs off its integer Hz.
+        check(p && std::abs(v[i]-d.initial)<std::max(1.0e-5f, d.step*0.01f)
+                && std::abs(p->convertFrom0to1(p->getDefaultValue())-d.initial)<0.0001f,
+              "Initial or reset value mismatch " + String(d.id) + " at " + String(v[i],7));
+        if (d.kind==Definition::toggle)
+        {
+            ++switches;
+            check(v[i]==0 && p->getDefaultValue()==0,"Switch on at startup " + String(d.id));
+        }
+        if (graphicGain((Key)i)) check(v[i]==0,"Non-zero EQ level " + String(d.id));
+        v[i] = p->getNormalisableRange().snapToLegalValue(v[i]);
+    }
+
+    check(switches==69 && v[mix]==100 && v[output]==0 && v[ceiling]==0
+          && v[leftGain]==0 && v[rightGain]==0 && v[pan]==0,"Initial signal path");
+    check(v[irCross]==0 && v[vheLevel]==0 && v[eqBands]==0,"Correction or EQ defaults");
+    check(v[bassFreq]==60 && v[monoFreq]==60 && v[bassGain]==0.5f && v[monoGain]==0.5f
+          && v[psyCut]==80 && v[psyIntensity]==50 && v[psyOriginal]==100,"ViPER bass defaults");
+    check(v[xLow]==500 && v[xHigh]==5600 && v[yLow]==40 && v[yHigh]==80
+          && v[sideLow]==90 && v[sideHigh]==90 && v[strength]==3,"Dynamic system defaults");
+    check(v[spectrumFreq]==7600 && v[exciter]==1 && v[clarityGain]==0.5f && v[tubeDrive]==50
+          && v[tubeMix]==30 && v[room]==50 && v[damp]==50 && v[width]==100
+          && v[wet]==17 && v[reverbDry]==50,"Tone and reverb defaults");
+    check(v[lowWidth]==100 && v[midWidth]==100 && v[highWidth]==100 && v[curePreset]==0
+          && v[delayMs]==5 && v[depth]==200 && v[centre]==1 && v[widen]==0,"Spatial defaults");
+    check(v[target]==-14 && v[maxGain]==6 && v[lufsSpeed]==1 && v[playMax]==2
+          && v[playStrength]==1 && v[playLevel]==100,"Level defaults");
+    check(v[dynamicBands]==2 && v[multiBands]==0 && v[triRatio]==2,"Initial band configuration");
+    constexpr int frequencies[] {60,150,400,800,1600,3200,6400,12800,16000,20000};
+    for (int i=0; i<10; ++i)
+    {
+        const auto get = [&](Key k) { return v[dynamicKey(i,k)]; };
+        check(get(filterType)==0 && get(filterFreq)==frequencies[i] && get(filterQ)==(i==2 ? 1.5f : 1)
+              && get(filterGain)==0 && get(filterThreshold)==-20 && get(filterAttack)==10
+              && get(filterRelease)==100,"Dynamic EQ defaults band "+String(i+1));
+    }
+    for (int i=-1; i<5; ++i)
+    {
+        const auto keys = i<0 ? fetKeys : multiKeys[i];
+        const auto get = [&](Key k) { return v[keys.field(k)]; };
+        check(v[keys.threshold]==-18 && v[keys.ratio]==(i<0 ? 3 : 2)
+              && v[keys.attack]==(i<0 ? 20 : 1) && v[keys.release]==(i<0 ? 50 : 100)
+              && get(fetMaxAttack)==(i<0 ? 80 : 44) && get(fetMaxRelease)==(i<0 ? 100 : 200)
+              && get(fetKnee)==0 && get(fetKneeMulti)==2 && get(fetGain)==0
+              && get(fetAdapt)==2 && get(fetCrest)==100
+              && std::abs(get(fetSlope)-(1/v[keys.ratio]-1))<=0.0051f,
+              "Compressor defaults " + String(defs[keys.ratio].name));
+    }
+}
+
 void audioTests(Processor& fx)
 {
     check(fx.getParameters().size() == numKeys, "Parameter count");
@@ -82,6 +145,24 @@ void audioTests(Processor& fx)
     check(fx.isBusesLayoutSupported({{mono},{mono}}), "Mono rejected");
     check(fx.isBusesLayoutSupported({{stereo},{stereo}}), "Stereo rejected");
     check(!fx.isBusesLayoutSupported({{stereo},{mono}}), "Unequal channels");
+    // A fresh instance must use the same 0 dB ceiling as one restored to 0 dB.
+    fx.prepareToPlay(48000,512);
+    const auto fullScale = [&]()
+    {
+        AudioBuffer<float> samples(2,512);
+        samples.clear();
+        samples.setSample(0,0,1.0f);
+        MidiBuffer midi;
+        fx.processBlock(samples,midi);
+        return samples.getSample(0,fx.getLatencySamples());
+    };
+    const float fresh = fullScale();
+    setValue(fx.state,ceiling,-6);
+    fx.reset();
+    check(std::abs(fullScale()-Decibels::decibelsToGain(-6.0f))<1.0e-6f,"Lowered limiter ceiling");
+    setValue(fx.state,ceiling,0);
+    fx.reset();
+    check(fresh==1.0f && fullScale()==fresh,"Fresh 0 dB ceiling differs from reset");
     for (int hz : { 32000, 44100, 48000, 88200, 96000, 176400, 192000 })
     {
         fx.prepareToPlay(hz,128);
@@ -427,7 +508,7 @@ void plotTests(Processor& fx, Component& editor)
     check(fx.readValues()[filterFreq]==200 && std::abs(fx.readValues()[filterGain]-6)<0.0001f
           && x.complete(1) && y.complete(1),"Plot gesture");
     plot->mouseDoubleClick(drag);
-    check(fx.readValues()[filterFreq]==3000 && std::abs(fx.readValues()[filterGain]+3)<0.0001f
+    check(fx.readValues()[filterFreq]==60 && std::abs(fx.readValues()[filterGain])<0.0001f
           && x.complete(2) && y.complete(2),"Plot reset");
     for (auto corner : {Point<float>{-20,200},Point<float>{plot->getWidth()+20.0f,-20}})
     {
@@ -763,7 +844,10 @@ try
 {
     juce::ScopedJuceInitialiser_GUI gui;
     viperhost::Processor processor;
+    defaultTests(processor);
     audioTests(processor);
+    bassDefaultTests(processor);
+    levelDefaultTests(processor);
     bankAudioTests(processor);
     fileTests(processor);
     tapTests();

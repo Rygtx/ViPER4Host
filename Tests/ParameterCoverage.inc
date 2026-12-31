@@ -48,6 +48,109 @@ float difference(const std::vector<float>& a,const std::vector<float>& b)
     return peak;
 }
 
+// Measure the whole signal path, including the limiter. Allow two seconds for
+// startup and compare one second of integer-period, in-phase stereo sine.
+float sineResponse(Processor& fx,int rate,int hz,double peak=0.125)
+{
+    fx.prepareToPlay(rate,256);
+    MidiBuffer midi;
+    AudioBuffer<float> audio(2,256);
+    double energy = 0;
+    for (int pos=0; pos<3*rate; pos+=256)
+    {
+        const int n = std::min(256,3*rate-pos);
+        audio.setSize(2,n,false,false,true);
+        for (int i=0; i<n; ++i)
+        {
+            const float x = (float)(peak*std::sin(MathConstants<double>::twoPi*hz*(pos+i)/rate));
+            audio.setSample(0,i,x);
+            audio.setSample(1,i,x);
+        }
+        fx.processBlock(audio,midi);
+        for (int i=std::max(0,2*rate-pos); i<n; ++i)
+        {
+            const double x = audio.getSample(0,i);
+            energy += x*x;
+        }
+    }
+    return (float)(10*std::log10(energy/(rate*peak*peak/2)));
+}
+
+void bassDefaultTests(Processor& fx)
+{
+    for (int rate : {44100,48000,96000,192000})
+        for (Key k : {bassOn,monoOn,systemOn})
+        {
+            defaults(fx.state);
+            setValue(fx.state,k,1);
+            const float sub = sineResponse(fx,rate,25);
+            const float low = sineResponse(fx,rate,40);
+            const float mid = sineResponse(fx,rate,1000);
+            std::cout << defs[k].id << " " << rate << " Hz, dB at 25/40/1000 Hz: "
+                      << sub << " / " << low << " / " << mid << std::endl;
+            check(sub>1 && sub<4 && low>1 && low<4 && std::abs(mid)<0.1f,
+                  "Unexpected initial bass response " + String(defs[k].id));
+        }
+    defaults(fx.state);
+}
+
+void levelDefaultTests(Processor& fx)
+{
+    auto set = [&](Key k,float v){ setValue(fx.state,k,v); };
+    auto db = [&](int hz,double peak=0.125){ return sineResponse(fx,48000,hz,peak); };
+    // Each comparison starts from a newly prepared DSP, without touching saved settings.
+    defaults(fx.state);
+    set(fetOn,1);
+    const float regular = db(1000,0.5);
+    set(fetRaw,1);
+    const float raw = db(1000,0.5);
+    set(fetSlope,-1);
+    const float limiting = db(1000,0.5);
+    check(std::abs(regular+7.97f)<0.1f && std::abs(regular-raw)<0.06f
+          && std::abs(limiting+11.96f)<0.1f,"FET manual ratio conversion");
+    std::cout << "FET at 1 kHz (3:1 / -0.67 / -1), dB: " << regular << " / " << raw
+              << " / " << limiting << std::endl;
+
+    defaults(fx.state);
+    set(triOn,1);
+    const float three = db(5000);
+    set(multiBands,1);
+    const float five = db(5000);
+    check(std::abs(three)<0.1f,"Default multiband crossover coloured 5 kHz");
+    std::cout << "Crossovers only at 5 kHz (3 / 5 bands), dB: " << three << " / " << five << std::endl;
+
+    defaults(fx.state);
+    set(reverbOn,1);
+    set(wet,0);
+    const float unity = db(1000);
+    set(reverbDry,100);
+    const float doubled = db(1000);
+    check(std::abs(unity)<0.01f && std::abs(doubled-6.02f)<0.01f,"Reverb dry mapping");
+
+    defaults(fx.state);
+    set(playOn,1);
+    const float quiet = db(2200,0.01);
+    const float loud = db(2200,0.5);
+    set(playMax,1);
+    check(std::abs(quiet-6.02f)<0.05f && loud<0 && std::abs(db(2200,0.01))<0.01f,
+          "Playback gain limit");
+    std::cout << "Reverb dry 50/100%, playback quiet/loud, dB: " << unity << " / " << doubled
+              << " / " << quiet << " / " << loud << std::endl;
+
+    defaults(fx.state);
+    set(systemOn,1);
+    const float low = db(40), upper = db(100);
+    set(xLow,100);
+    set(sideLow,50);
+    set(sideHigh,50);
+    set(strength,50);
+    const float appLow = db(40), appUpper = db(100);
+    check(low>2 && low<3 && std::abs(upper)<1,"Initial dynamic bass balance");
+    std::cout << "Dynamic system 40/100 Hz, host vs app, dB: " << low << " / " << upper
+              << " vs " << appLow << " / " << appUpper << std::endl;
+    defaults(fx.state);
+}
+
 void bankAudioTests(Processor& fx)
 {
     auto set = [&](Key k,float v){ setValue(fx.state,k,v); };
@@ -110,6 +213,7 @@ void bankAudioTests(Processor& fx)
         for (int i=0; i<n; ++i)
         {
             const auto keys = multiKeys[bandIndex(n,i)];
+            set(keys.enabled(),1);
             set(keys.field(fetGain),8);
             fx.reset();
             const auto boosted = probe(fx);
@@ -159,6 +263,8 @@ void bankAudioTests(Processor& fx)
     }
     defaults(fx.state);
     set(imageOn,1);
+    set(lowWidth,70);
+    set(highWidth,130);
     const auto image = probe(fx);
     for (auto k : {imageLow,imageHigh})
     {
@@ -168,6 +274,10 @@ void bankAudioTests(Processor& fx)
     }
     defaults(fx.state);
     set(reverbOn,1);
+    const auto space = probe(fx);
+    check(std::equal(space.begin(),space.begin()+2048,dry.begin(),
+                     [](float a,float b){return std::abs(a-b)<1.0e-6f;})
+          && difference(space,dry)>0.001f,"Reverb must preserve the direct signal and add reflections");
     set(wet,0);
     set(reverbDry,25);
     auto half = probe(fx);
@@ -236,7 +346,12 @@ void parameterAudioAudit(Processor& fx)
         if (k==analogOn || k==analogMode) { set(analogOn,1); samples=24000; }
         if (k>=fieldOn && k<=depth) set(fieldOn,1);
         if (k>=diffOn && k<=diffLP) set(diffOn,1);
-        if (k>=imageOn && k<=highWidth || k==imageLow || k==imageHigh) set(imageOn,1);
+        if (k>=imageOn && k<=highWidth || k==imageLow || k==imageHigh)
+        {
+            set(imageOn,1);
+            set(lowWidth,70);
+            set(highWidth,130);
+        }
         if (k==cureOn || k==curePreset) set(cureOn,1);
         if (k==eqOn || graphicGain(k) || k==eqBands)
         {
@@ -264,6 +379,7 @@ void parameterAudioAudit(Processor& fx)
         if (k>=triOn && k<=triRatio || k>=multiBands && k<fetKnee || k>=compLowOn)
         {
             set(triOn,1);
+            for (auto band : multiKeys) set(band.enabled(),1);
             set(multiBands,k==split3a || k==split3b ? 0 : 1);
             set(independentRatios,k==triRatio ? 0 : 1);
             set(triRatio,8);
