@@ -1,5 +1,5 @@
 // Drive the same JUCE mouse callbacks used by the Standalone and plug-in editors.
-void interactionTests(Processor& fx,Component& editor)
+void interactionTests(Processor& fx,Component& editor,bool screenshots)
 {
     defaults(fx.state);
     const auto get = [&](Key k){ return fx.readValues()[k]; };
@@ -144,7 +144,7 @@ void interactionTests(Processor& fx,Component& editor)
         check(curve.flat() && stroke.complete(2),"Flatten gesture");
         click("graphicUndo");
         check(painted==fx.readValues() && stroke.complete(3),"Undo painted curve");
-        click("graphicUndo");
+        click("graphicRedo");
         check(curve.flat() && stroke.complete(4),"Redo flat curve");
         drag(curve,to,from);
         check(fx.readValues()==painted && stroke.complete(5),"Reverse painting");
@@ -159,7 +159,7 @@ void interactionTests(Processor& fx,Component& editor)
         check(stroke.complete(7),"EQ gesture left open after page change");
         click("tab2");
         set(middle,3);
-        check(!curve.undoable,"Stale undo would overwrite automation");
+        check(!curve.canUndo() && !curve.canRedo(),"Stale history would overwrite automation");
         curve.mouseDown(pointerAt(curve,curve.point(3)));
         curve.mouseDrag(pointerAt(curve,to));
         click("eqBands"+String((bank+1)%4));
@@ -168,6 +168,18 @@ void interactionTests(Processor& fx,Component& editor)
         curve.mouseUp(pointerAt(curve,from));
         check(switched==fx.readValues() && std::abs(get(middle)-6)<0.01f,"EQ stroke crossed banks");
     }
+    defaults(fx.state);
+    curve.setBank(0);
+    const KeyPress undoKey('Z',ModifierKeys::ctrlModifier,0);
+    const KeyPress redoKey('Y',ModifierKeys::ctrlModifier,0);
+    for (int i=1; i<=35; ++i) curve.setGain(0.1f*i);
+    for (int i=0; i<32; ++i) check(curve.keyPressed(undoKey),"Lost EQ undo step");
+    const auto selectedKey = curve.keyAt(curve.selected);
+    check(!curve.canUndo() && std::abs(get(selectedKey)-0.3f)<0.001f,"EQ history bound");
+    check(curve.keyPressed(redoKey) && curve.keyPressed(redoKey)
+          && std::abs(get(selectedKey)-0.5f)<0.001f,"EQ multi-step redo");
+    curve.setGain(2);
+    check(!curve.canRedo() && curve.canUndo(),"EQ history branch");
     defaults(fx.state);
     auto& plot = *dynamic_cast<ui::FilterPlot*>(find(editor,"filterPlot"));
     set(dynamicBands,9);
@@ -327,9 +339,12 @@ void interactionTests(Processor& fx,Component& editor)
     profile.fileDragEnter(paths,0,0);
     check(profile.hovering,"Missing file drop feedback");
     profile.filesDropped(paths,0,0);
-    check(!profile.hovering && !profile.failed && !get(ddcOn) && profile.remove.isEnabled(),"Drop profile");
+    check(!profile.hovering && !profile.failed && !get(ddcOn) && profile.remove.isVisible(),"Drop profile");
+    layoutTests(panel);
+    if (screenshots) snapshot(editor,"correction-loaded.png");
     check(profile.status().isNotEmpty(),"Missing loaded feedback");
     click("ddcOnClear");
+    check(!profile.remove.isVisible() && profile.open.getWidth()>600,"Empty file target did not expand");
     click("tab1");
     auto* rack = dynamic_cast<FileDragAndDropTarget*>(&panel);
     check(rack && rack->isInterestedInFileDrag(paths) && !rack->isInterestedInFileDrag({"file.mp3"})
@@ -343,6 +358,12 @@ void interactionTests(Processor& fx,Component& editor)
           "Drop from a different page");
     profile.update(96000);
     check(profile.mismatch() && profile.status().isNotEmpty(),"Missing mismatch feedback");
+    if (screenshots)
+    {
+        editor.setSize(798,510);
+        snapshot(editor,"correction-mismatch-small.png");
+        editor.setSize(1064,680);
+    }
     profile.update(48000);
     const auto revision = fx.correction.revision.load();
     check(file.getFile().replaceWithText("invalid"),"Invalid profile fixture");

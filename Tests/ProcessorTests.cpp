@@ -78,7 +78,7 @@ void defaults(State& state)
 
 void defaultTests(Processor& fx)
 {
-    static_assert(numKeys==359);
+    static_assert(numKeys==358);
     auto v = fx.readValues();
     int switches = 0;
     StringArray ids;
@@ -107,7 +107,7 @@ void defaultTests(Processor& fx)
     check(v[irCross]==0 && v[vheLevel]==0 && v[eqBands]==0,"Correction or EQ defaults");
     check(v[bassFreq]==60 && v[monoFreq]==60 && v[bassGain]==0.5f && v[monoGain]==0.5f
           && v[psyCut]==80 && v[psyIntensity]==50 && v[psyOriginal]==100,"ViPER bass defaults");
-    check(v[xLow]==500 && v[xHigh]==5600 && v[yLow]==40 && v[yHigh]==80
+    check(v[xLow]==500 && v[yLow]==40 && v[yHigh]==80
           && v[sideLow]==90 && v[sideHigh]==90 && v[strength]==3,"Dynamic system defaults");
     check(v[spectrumFreq]==7600 && v[exciter]==1 && v[clarityGain]==0.5f && v[tubeDrive]==50
           && v[tubeMix]==30 && v[room]==50 && v[damp]==50 && v[width]==100
@@ -227,7 +227,7 @@ void audioTests(Processor& fx)
     check(xml != nullptr, "Invalid saved state");
     xml->setAttribute("editorLanguage",2);
     const auto current = fx.readValues();
-    for (int version : {0,1})
+    for (int version : {0,1,2})
     {
         if (version == 0) xml->removeAttribute("parameterVersion");
         else xml->setAttribute("parameterVersion",version);
@@ -236,10 +236,10 @@ void audioTests(Processor& fx)
         fx.setStateInformation(unsupported.getData(),(int)unsupported.getSize());
         check(fx.readValues() == current && fx.language.load() == 0, "Unsupported state changed settings");
     }
-    xml->setAttribute("parameterVersion",2);
+    xml->setAttribute("parameterVersion",3);
     auto* bank = xml->getChildByAttribute("id","eqBands");
     check(bank && bank->hasTagName("PARAM"),"Missing bank in saved state");
-    for (const auto* invalid : {"NaN","-inf","1e500","3x",""})
+    for (const auto* invalid : {"NaN","-inf","1e500","3x","","4","-1","0.5","+-0"})
     {
         bank->setAttribute("value",invalid);
         MemoryBlock corrupt;
@@ -248,6 +248,15 @@ void audioTests(Processor& fx)
         fx.setStateInformation(corrupt.getData(),(int)corrupt.getSize());
         check(fx.readValues()==current && fx.language.load()==0 && fx.correction.revision.load()==revision,
               "Corrupt state changed settings");
+    }
+    bank->setAttribute("value",0);
+    for (const auto* id : {"unknown","output",""})
+    {
+        bank->setAttribute("id",id);
+        MemoryBlock corrupt;
+        AudioProcessor::copyXmlToBinary(*xml,corrupt);
+        fx.setStateInformation(corrupt.getData(),(int)corrupt.getSize());
+        check(fx.readValues()==current && fx.language.load()==0,"Unknown or duplicate parameter accepted");
     }
     fx.reset();
     AudioBuffer<float> buf(2,1024);
@@ -775,7 +784,8 @@ void layoutTests(Component& panel)
         if (auto* split = dynamic_cast<ui::SplitCard*>(card)) layoutTests(*split);
         if (auto* eq = dynamic_cast<ui::GraphicCard*>(card))
         {
-            fits(style::tr(*card,u8"拖点调单段，在空白处划线调多段"),style::font(13.5f),292);
+            for (auto* button : {&eq->undo,&eq->redo,&eq->flat})
+                fits(button->getTitle(),style::font(13.5f,true),button->getWidth()-6);
             for (int i=0; i<eq->graph.grid.size; ++i)
             {
                 fits(eq->graph.frequency(i),style::font(14.5f,true),87);
@@ -1024,7 +1034,7 @@ void editorTests(Processor& fx, bool screenshots)
     inputTests(fx,*editor);
     responseTests();
     plotTests(fx,*editor);
-    interactionTests(fx,*editor);
+    interactionTests(fx,*editor,screenshots);
     fx.setStateInformation(uiState.getData(), (int)uiState.getSize());
     check(fx.language.load()==2 && before==fx.readValues(), "Language state restore");
     fx.language.store(0);
@@ -1139,6 +1149,7 @@ try
     channelAutomationTests(processor);
     bassDefaultTests(processor);
     levelDefaultTests(processor);
+    transparentEffectTests(processor);
     bankAudioTests(processor);
     fileTests(processor);
     convolutionTests(processor);

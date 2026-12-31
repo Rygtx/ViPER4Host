@@ -105,26 +105,48 @@ struct Profile
     int rate = 0;
 };
 
+// Decode before taking the model lock. During recall both files must be
+// usable before either can replace the current project.
+template<class T>
+struct PreparedFile
+{
+    std::unique_ptr<T> effect;
+    Correction::Info metadata;
+    MemoryBlock bytes;
+
+    bool decode(String name, MemoryBlock data)
+    {
+        if (name.trim().isEmpty() || !data.getSize()) return false;
+        effect = std::make_unique<T>();
+        if (!effect->decode(data)) return false;
+        metadata = {name,effect->rate};
+        bytes = std::move(data);
+        return true;
+    }
+    bool read(Key key,const XmlElement& xml)
+    {
+        const String id = defs[key].id;
+        if (!xml.hasAttribute(id+"Data")) return !xml.hasAttribute(id+"File");
+        const auto data = xml.getStringAttribute(id+"Data");
+        MemoryOutputStream out;
+        return data.isNotEmpty() && data.length()<=limit(key)*4/3+4
+            && Base64::convertFromBase64(out,data) && out.getDataSize()<=(size_t)limit(key)
+            && decode(xml.getStringAttribute(id+"File"),out.getMemoryBlock());
+    }
+};
+
 template<class T>
 struct Slot
 {
-    bool replace(String name, MemoryBlock data)
+    void publish(PreparedFile<T>& next)
     {
-        std::unique_ptr<T> next;
-        if (data.getSize())
-        {
-            next = std::make_unique<T>();
-            if (!next->decode(data)) return false;
-        }
-        auto rate = next ? next->rate : 0;
         {
             const SpinLock::ScopedLockType lock(exchange);
-            pending.swap(next);
+            pending.swap(next.effect);
             dirty.store(true,std::memory_order_release);
         }
-        metadata = {name,rate};
-        bytes = std::move(data);
-        return true;
+        metadata = std::move(next.metadata);
+        bytes = std::move(next.bytes);
     }
     T* acquire()
     {
@@ -153,10 +175,18 @@ struct Correction::Impl
     std::array<std::unique_ptr<VHE>,5> surround;
     int hz = 0, level = -1;
 
+    template<class T>
+    bool replace(Slot<T>& slot,const String& name,MemoryBlock data)
+    {
+        PreparedFile<T> next;
+        if (data.getSize() && !next.decode(name,std::move(data))) return false;
+        const ScopedLock lock(modelLock);
+        slot.publish(next);
+        return true;
+    }
     bool replace(Key key,const String& name,MemoryBlock data)
     {
-        const ScopedLock lock(modelLock);
-        return key==irOn ? ir.replace(name,std::move(data)) : ddc.replace(name,std::move(data));
+        return key==irOn ? replace(ir,name,std::move(data)) : replace(ddc,name,std::move(data));
     }
 };
 
@@ -198,19 +228,16 @@ void Correction::save(XmlElement& xml) const
     }
 }
 
-void Correction::restore(const XmlElement& xml)
+bool Correction::restore(const XmlElement& xml)
 {
-    for (Key k : {irOn,ddcOn})
-    {
-        const String id = defs[k].id;
-        const auto data = xml.getStringAttribute(id+"Data");
-        MemoryOutputStream out;
-        if (data.isEmpty() || data.length()>limit(k)*4/3+4 || !Base64::convertFromBase64(out,data)
-            || !out.getDataSize() || out.getDataSize()>(size_t)limit(k)
-            || !impl->replace(k,xml.getStringAttribute(id+"File"),out.getMemoryBlock()))
-            impl->replace(k,{},{});
-    }
+    PreparedFile<Impulse> ir;
+    PreparedFile<Profile> ddc;
+    if (!ir.read(irOn,xml) || !ddc.read(ddcOn,xml)) return false;
+    const ScopedLock lock(impl->modelLock);
+    impl->ir.publish(ir);
+    impl->ddc.publish(ddc);
     ++revision;
+    return true;
 }
 
 void Correction::prepare(int hz)

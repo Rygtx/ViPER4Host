@@ -20,7 +20,7 @@ public:
     void clear(Key);
     Info info(Key) const;
     void save(juce::XmlElement&) const;
-    void restore(const juce::XmlElement&);
+    bool restore(const juce::XmlElement&);
     void prepare(int);
     void reset();
     void process(float*, int, const Values&);

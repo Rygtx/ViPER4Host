@@ -108,10 +108,8 @@ struct GraphicCard final : PlotCard
         : PlotCard(state,eqOn,equaliser,pink,eqBands), graph(state),
           prev(u8"上一频段",arrow(style::previous)), nextBand(u8"下一频段",arrow(style::next)),
           flat(u8"拉平",smallButton(*this,u8"拉平",colour)),
-          undo(u8"撤销",[this](Graphics& g,Box b,bool over,bool active)
-          {
-              smallButton(*this,graph.redo ? u8"重做" : u8"撤销",purple)(g,b,over,active);
-          }),
+          undo(u8"撤销",smallButton(*this,u8"撤销",purple)),
+          redo(u8"重做",smallButton(*this,u8"重做",purple)),
           bank(*state.getParameter(defs[eqBands].id),[this](float v)
           {
               number.hideEditor(true);
@@ -120,7 +118,7 @@ struct GraphicCard final : PlotCard
     {
         addAndMakeVisible(graph);
         addAndMakeVisible(number);
-        for (auto* item : {&prev,&nextBand,&flat,&undo}) addAndMakeVisible(item);
+        for (auto* item : {&prev,&nextBand,&undo,&redo,&flat}) addAndMakeVisible(item);
         number.setComponentID("graphicValue");
         number.setFont(font(15,true));
         number.setColour(Label::textColourId,accentText(colour));
@@ -145,11 +143,13 @@ struct GraphicCard final : PlotCard
         prev.setComponentID("graphicPrev");
         nextBand.setComponentID("graphicNext");
         undo.setComponentID("graphicUndo");
+        redo.setComponentID("graphicRedo");
         flat.setComponentID("graphicFlat");
         prev.onClick = [this]{ graph.select(graph.selected-1); };
         nextBand.onClick = [this]{ graph.select(graph.selected+1); };
         flat.onClick = [this]{ graph.flatten(); };
-        undo.onClick = [this]{ graph.undo(); };
+        undo.onClick = [this]{ graph.stepHistory(false); };
+        redo.onClick = [this]{ graph.stepHistory(true); };
         bank.sendInitialUpdate();
     }
 
@@ -171,15 +171,17 @@ struct GraphicCard final : PlotCard
         setAvailable(prev,graph.selected>0);
         setAvailable(nextBand,graph.selected+1<graph.grid.size);
         setAvailable(flat,!graph.flat());
-        setAvailable(undo,graph.undoable);
-        undo.setTitle(tr(*this,graph.redo ? u8"重做" : u8"撤销"));
+        setAvailable(undo,graph.canUndo());
+        setAvailable(redo,graph.canRedo());
         repaint();
     }
     void translateControls() override
     {
         PlotCard::translateControls();
         graph.setTitle(tr(*this,titleOf(eqOn)));
-        for (auto* b : {&prev,&nextBand,&flat}) b->setTitle(tr(*this,b->getName()));
+        for (auto* b : {&prev,&nextBand,&undo,&redo,&flat}) b->setTitle(tr(*this,b->getName()));
+        undo.setTooltip(undo.getTitle()+"   Ctrl+Z");
+        redo.setTooltip(redo.getTitle()+"   Ctrl+Y");
         flat.setTooltip(tr(*this,u8"将当前曲线恢复到 0 dB"));
         number.setTooltip(tr(*this,u8"上下拖动数值调节，点击输入"));
         refresh();
@@ -193,7 +195,8 @@ struct GraphicCard final : PlotCard
         prev.setBounds(17,y,32,30);
         nextBand.setBounds(136,y,32,30);
         number.setBounds(176,y+1,92,28);
-        undo.setBounds(566,y,72,30);
+        undo.setBounds(474,y,76,30);
+        redo.setBounds(555,y,76,30);
         flat.setBounds(643,y,72,30);
     }
     void paint(Graphics& g) override
@@ -204,12 +207,11 @@ struct GraphicCard final : PlotCard
         label(g,graph.frequency(graph.selected),{49,y,87,30},14.5f,ink,true);
         g.setColour(wash(colour));
         g.fillRoundedRectangle(number.getBounds().toFloat(),8);
-        label(g,tr(*this,u8"拖点调单段，在空白处划线调多段"),{271,y,292,30},13.5f,muted);
     }
     GraphicPlot graph;
     GraphicValue number {graph};
     int typing = -1;
-    Action prev,nextBand,flat,undo;
+    Action prev,nextBand,flat,undo,redo;
     ParameterAttachment bank;
 };
 

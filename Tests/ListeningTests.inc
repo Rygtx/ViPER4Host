@@ -143,6 +143,16 @@ void listeningTests(bool screenshots, bool nativeWindow)
     const float mixed = 0.0625f*(1+Decibels::decibelsToGain(-6.0f));
     check(!fx.auditionDry.load() && close(render(),mixed),"Release lost automation");
     preview.mouseDown(down);
+    render();
+    preview.mouseUp(up);
+    samples.setSize(2,64,false,false,true);
+    check(!close(render(),mixed),"Preview release skipped the live fade");
+    fx.setNonRealtime(true);
+    render();
+    check(close(samples.getSample(0,0),mixed),"Offline export included preview release");
+    fx.setNonRealtime(false);
+    samples.setSize(2,944,false,false,true);
+    preview.mouseDown(down);
     check(close(render(),0.125f),"Preview before offline render");
     fx.setNonRealtime(true);
     check(close(render(),mixed) && close(samples.getSample(0,0),mixed),"Offline render used editor audition");

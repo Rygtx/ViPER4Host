@@ -2,7 +2,11 @@
 # build-tree copies, using the same headers and classes as the rest of ViPERDSP.
 function(replace_dsp_range first after replacement)
     string(FIND "${contents}" "${first}" begin)
-    string(FIND "${contents}" "${after}" end)
+    if(after STREQUAL "")
+        string(LENGTH "${contents}" end)
+    else()
+        string(FIND "${contents}" "${after}" end)
+    endif()
     if(begin LESS 0 OR end LESS_EQUAL begin)
         message(FATAL_ERROR "Check ViPERDSP adapter for ${src} at ${first}")
     endif()
@@ -80,6 +84,19 @@ function(adapt_dsp rel)
         # loops are compiled from FilterProcessing.cpp.
         get_filename_component(effect "${rel}" NAME)
         replace_dsp_range("void ${effect}::Process(" "void ${effect}::Reset()" "")
+    elseif(rel STREQUAL "effects/MultibandCompressor")
+        replace_dsp_range("void MultibandCompressor::Process(" "void MultibandCompressor::Reset()" "")
+        replace_dsp_range("void MultibandCompressor::ConfigureCrossovers()" "" "")
+    elseif(rel STREQUAL "effects/StereoImager")
+        # Keep the public API and setters. Only the side signal needs filtering.
+        replace_dsp_range("void StereoImager::Process(" "void StereoImager::SetEnable(" "")
+        replace_dsp_range("void StereoImager::ConfigureCrossovers()" "" "")
+    elseif(rel STREQUAL "effects/AnalogX")
+        replace_dsp_range("void AnalogX::Process(" "void AnalogX::Reset()" "")
+        string(REPLACE "    high_pass_[0].RefreshFilter(" [=[
+    for (auto& bank : {&high_pass_, &low_pass_, &peak_})
+        for (auto& filter : *bank) filter.Reset();
+    high_pass_[0].RefreshFilter(]=] contents "${contents}")
     elseif(rel STREQUAL "ViPER")
         # Processor applies the master gain per sample, then uses ViPER's
         # SoftwareLimiter itself. Keep exactly one lookahead delay in the path.
@@ -184,6 +201,10 @@ adapt_dsp(ViPER)
 adapt_dsp(effects/IIRFilter)
 adapt_dsp(effects/ViPERDDC)
 target_sources(ViPERDSP PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/FilterProcessing.cpp")
+adapt_dsp(effects/MultibandCompressor)
+adapt_dsp(effects/StereoImager)
+adapt_dsp(effects/AnalogX)
+target_sources(ViPERDSP PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/CrossoverProcessing.cpp")
 adapt_dsp(effects/DynamicEQ)
 adapt_dsp(effects/LUFSTargeting)
 adapt_dsp(effects/SoftwareLimiter)

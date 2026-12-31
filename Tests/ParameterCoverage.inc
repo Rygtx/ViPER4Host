@@ -116,8 +116,8 @@ void levelDefaultTests(Processor& fx)
     const float three = db(5000);
     set(multiBands,1);
     const float five = db(5000);
-    check(std::abs(three)<0.1f,"Default multiband crossover coloured 5 kHz");
-    std::cout << "Crossovers only at 5 kHz (3 / 5 bands), dB: " << three << " / " << five << std::endl;
+    check(std::abs(three)<0.0001f && std::abs(five)<0.0001f,"Idle multiband coloured 5 kHz");
+    std::cout << "All bands off at 5 kHz (3 / 5 bands), dB: " << three << " / " << five << std::endl;
 
     defaults(fx.state);
     set(reverbOn,1);
@@ -148,6 +148,76 @@ void levelDefaultTests(Processor& fx)
     check(low>2 && low<3 && std::abs(upper)<1,"Initial dynamic bass balance");
     std::cout << "Dynamic system 40/100 Hz, host vs app, dB: " << low << " / " << upper
               << " vs " << appLow << " / " << appUpper << std::endl;
+    defaults(fx.state);
+}
+
+void transparentEffectTests(Processor& fx)
+{
+    const auto set = [&](Key k,float value){ setValue(fx.state,k,value); };
+    float worst = 0;
+    for (int rate : {44100,48000,96000,192000})
+    {
+        defaults(fx.state);
+        fx.prepareToPlay(rate,256);
+        const auto dry = probe(fx);
+        set(imageOn,1);
+        check(probe(fx,4096,37)==dry,"Neutral width changed samples");
+        set(lowWidth,0);
+        set(highWidth,200);
+        const auto wide = probe(fx);
+        check(difference(dry,wide)>0.01f && difference(wide,probe(fx,4096,17))<1e-6f,"Width split or reset");
+        for (size_t i=0; i<wide.size(); i+=2)
+            check(std::abs((wide[i]+wide[i+1])-(dry[i]+dry[i+1]))<1e-6f,"Width changed the mono mix");
+        set(midWidth,0);
+        set(highWidth,0);
+        const auto mono = probe(fx);
+        for (size_t i=0; i<mono.size(); i+=2)
+            check(std::abs(mono[i]-mono[i+1])<1e-6f,"Zero width leaked side signal");
+
+        defaults(fx.state);
+        set(triOn,1);
+        for (int n : {3,5})
+        {
+            set(multiBands,n==5);
+            check(probe(fx)==dry,"Inactive bands changed audio");
+            set(compMidOn,1);
+            set(triRatio,1);
+            const auto active = probe(fx);
+            check(difference(active,probe(fx,4096,13))<1e-6f,"Multiband block size dependence");
+            for (int hz : {40,120,500,1000,4000,5000,8000,16000})
+                worst = std::max(worst,std::abs(sineResponse(fx,rate,hz)));
+            set(compMidOn,0);
+        }
+
+        defaults(fx.state);
+        set(analogOn,1);
+        MidiBuffer midi;
+        AudioBuffer<float> continuous(2,64);
+        for (int mode : {0,1,2})
+        {
+            set(analogMode,mode);
+            // Change model on a running stream, without a transport reset.
+            for (int block=0; block<12; ++block)
+            {
+                for (int ch=0; ch<2; ++ch) std::fill_n(continuous.getWritePointer(ch),64,0.125f);
+                fx.processBlock(continuous,midi);
+                if (block>=4)
+                    for (int ch=0; ch<2; ++ch)
+                        check(continuous.getMagnitude(ch,0,64)>0.05f,"Muted live analog model switch");
+            }
+            const auto result = probe(fx);
+            check(difference(result,probe(fx,4096,17))<1e-6f,"Analog model reset or block size dependence");
+            check(difference(result,dry)>0.001f,"Analog coloration missing");
+            for (int start=Processor::latency; start+64<=4096; start+=64)
+            {
+                float peak = 0;
+                for (int j=0; j<128; ++j) peak = std::max(peak,std::abs(result[2*start+j]));
+                check(peak>0.005f,"Muted audio during Analog X startup");
+            }
+        }
+    }
+    std::cout << "3/5 bands at 1:1, worst absolute dB error: " << worst << std::endl;
+    check(worst<0.001f,"Multiband recombination changed the frequency response");
     defaults(fx.state);
 }
 
@@ -248,17 +318,11 @@ void bankAudioTests(Processor& fx)
     set(systemOn,1);
     fx.reset();
     const auto system = probe(fx);
-    for (auto k : {xLow,xHigh,yLow,yHigh,sideLow,sideHigh,strength})
+    for (auto k : {xLow,yLow,yHigh,sideLow,sideHigh,strength})
     {
         set(k,defs[k].max);
         const float delta = difference(system,probe(fx));
-        // Upstream sums the two X high-pass branches with opposite signs.
-        if (k==xHigh)
-        {
-            std::cout << "X high cancellation peak delta " << delta << std::endl;
-            check(delta<0.00001f,"Recheck upstream X high cancellation");
-        }
-        else check(delta>0.00001f,"Dynamic System control inactive "+String(defs[k].id));
+        check(delta>0.00001f,"Dynamic System control inactive "+String(defs[k].id));
         set(k,defs[k].initial);
     }
     defaults(fx.state);
@@ -424,12 +488,11 @@ void parameterAudioAudit(Processor& fx)
         };
         const auto one = render(a);
         const auto delta = difference(one,render(b));
-        if (k==xHigh) check(delta<1.0e-5f,"Recheck X high cancellation");
-        else if (delta<=1.0e-6f) missed.add(d.id);
+        if (delta<=1.0e-6f) missed.add(d.id);
         else ++tested;
     }
     defaults(fx.state);
-    std::cout << "Independent audio A/B: " << tested << " changed, X high cancels, "
+    std::cout << "Independent audio A/B: " << tested << " changed, "
               << missed.size() << " unexplained" << std::endl;
     check(missed.isEmpty(),"No proven audio change: "+missed.joinIntoString(", "));
     set(dynamicEqOn,1);
@@ -479,6 +542,22 @@ void fileTests(Processor& fx)
     check(difference(dry,probe(fx,1024))<1.0e-6f,"File clear");
     fx.setStateInformation(saved.getData(),(int)saved.getSize());
     check(difference(both,probe(fx,1024))<1.0e-6f,"Embedded correction data restore");
+    const auto revision = model.revision.load();
+    const auto original = fx.readValues();
+    auto corrupt = AudioProcessor::getXmlFromBinary(saved.getData(),(int)saved.getSize());
+    corrupt->setAttribute("editorLanguage",2);
+    corrupt->getChildByAttribute("id","irCross")->setAttribute("value",0);
+    corrupt->removeAttribute("irOnData");
+    corrupt->removeAttribute("irOnFile");
+    for (auto payload : {"invalid!", "QUJD", ""})
+    {
+        corrupt->setAttribute("ddcOnData",payload);
+        MemoryBlock broken;
+        AudioProcessor::copyXmlToBinary(*corrupt,broken);
+        fx.setStateInformation(broken.getData(),(int)broken.getSize());
+        check(model.revision.load()==revision && fx.readValues()==original && fx.language.load()==0
+              && difference(both,probe(fx,1024))<1e-6f,"Corrupt DDC partially restored a project");
+    }
     fx.prepareToPlay(44100,256);
     check(std::abs(probe(fx,1024)[800]-0.25f*dry[800])<1.0e-5f,"44.1 kHz DDC and IR mismatch");
     fx.prepareToPlay(96000,256);

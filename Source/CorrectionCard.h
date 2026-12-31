@@ -63,11 +63,13 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
     {
         return [this,load](Graphics& g,Box b,bool over,bool)
         {
-            auto text = load ? tr(*this,u8"载入")+(key==irOn ? " WAV / IRS" : " VDC / TXT") : tr(*this,u8"清除");
+            auto text = load ? tr(*this,u8"载入") : tr(*this,u8"清除");
             if (load)
             {
                 g.setColour(wash(colour,over ? 0.16f : 0.10f));
                 g.fillRoundedRectangle(b.reduced(1),11);
+                if (data.name.isEmpty())
+                    text = tr(*this,u8"将文件拖到这里或点击载入") + (key==irOn ? "    WAV / IRS" : "    VDC / TXT");
             }
             else
                 plate(g,b.reduced(1),11,over ? wash(pink,0.09f) : white,over ? pink : rim,0);
@@ -88,15 +90,23 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
         if (failureRevision!=source.revision.load()) failed=false;
         data = source.info(key);
         setTooltip(data.name);
-        setAvailable(remove,data.name.isNotEmpty());
+        remove.setVisible(data.name.isNotEmpty());
+        resized();
+        open.repaint();
         repaint();
     }
     void resized() override
     {
-        toggle->setBounds(292,11,52,35);
-        open.setBounds(20,100,202,38);
-        remove.setBounds(231,100,107,38);
-        if (key==irOn) control(irCross).setBounds(16,164,327,56);
+        toggle->setBounds(getWidth()-67,11,52,35);
+        auto row = getLocalBounds().reduced(20,0).withY(59).withHeight(48);
+        if (data.name.isNotEmpty())
+        {
+            remove.setBounds(row.removeFromRight(87));
+            row.removeFromRight(8);
+            row = row.removeFromRight(98);
+        }
+        open.setBounds(row);
+        if (key==irOn) control(irCross).setBounds(16,131,getWidth()-32,56);
     }
     String status() const
     {
@@ -114,14 +124,21 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
     void paint(Graphics& g) override
     {
         Card::paint(g);
-        Box name(16,57,327,32);
-        if (data.rate)
-            label(g,String(data.rate)+" Hz",name.removeFromRight(93),14,mismatch() ? accentText(pink) : muted,true,
-                  Justification::centredRight);
-        label(g,data.name.isEmpty() ? tr(*this,u8"将文件拖到这里或点击载入") : data.name,name,15,ink,true);
+        if (data.name.isNotEmpty())
+        {
+            Box name(24,59,(float)open.getX()-64,48);
+            if (data.rate)
+                label(g,String(data.rate)+" Hz",name.removeFromRight(100),14,mismatch() ? accentText(pink) : muted,true,
+                      Justification::centredRight);
+            label(g,data.name,name,15,ink,true,Justification::centredLeft);
+        }
         const bool warning = failed || mismatch() || (data.name.isEmpty() && toggle->button.getToggleState());
-        label(g,status(),{14,key==ddcOn ? 163.0f : 138.0f,331,25},13,warning ? accentText(pink) : muted,true);
-        if (key==ddcOn) label(g,tr(*this,u8"仅支持 44.1 / 48 kHz"),{14,192,331,25},13,muted);
+        const auto message = status();
+        if (key==ddcOn)
+            label(g,message.isEmpty() ? tr(*this,u8"仅支持 44.1 / 48 kHz") : message,
+                  {24,112,684,32},14,warning ? accentText(pink) : muted,warning,Justification::centredLeft);
+        else if (message.isNotEmpty())
+            label(g,message,{246,10,401,36},13.5f,warning ? accentText(pink) : muted,true,Justification::centredRight);
     }
     Correction& source;
     Correction::Info data;

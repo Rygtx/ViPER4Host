@@ -441,8 +441,7 @@ struct Card : Component
                 x.refresh();
                 for (auto* item : controls)
                     if (item->key!=strength && item->key!=xLow)
-                        item->setEmphasised(item->key!=xHigh && x.slider.getValue()>120,
-                            item->key==xHigh ? u8"X 高频几乎不影响声音" : u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
+                        item->setEmphasised(x.slider.getValue()>120,u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
                 repaint();
             };
             control(xLow).slider.onValueChange = update;
@@ -508,7 +507,7 @@ struct Card : Component
         {
             if (key == vheOn) choices->setBounds(50,91,getWidth()-100,58);
             else if (key == cureOn) choices->setBounds(50,57,getWidth()-100,100);
-            else if (controls.isEmpty()) choices->setBounds(20,80,getWidth()-40,98);
+            else if (controls.isEmpty()) choices->setBounds(20,88,getWidth()-40,110);
             else choices->setBounds(20,getHeight()-55,getWidth()-40,36);
         }
         if (key == reverbOn)
@@ -555,42 +554,21 @@ struct Card : Component
         auto b = getLocalBounds().toFloat();
         paintSurface(g,b.reduced(1).withTrimmedBottom(3));
         auto title = tr(*this,titleOf(key));
-        const auto size = GlyphArrangement::getStringWidth(font(titleSize(),true),title);
         const float limit = (float)titleRight();
         label(g,title,{(float)titleLeft(),10,limit-titleLeft()-4,38},titleSize(),ink,true,Justification::centredLeft);
-        const float titleEnd = size + titleLeft() + 12;
-        const auto subtitle = localeOf(*this) == 0 ? String(defs[key].name) : String();
-        const float available = limit - titleEnd;
-        if (subtitle.isNotEmpty() && GlyphArrangement::getStringWidth(font(13.5f),subtitle) < available)
-            label(g,subtitle,{titleEnd,11,available,38},13.5f,muted,false,Justification::centredLeft);
-        if (key == systemOn)
-        {
-            const bool bassOnly = control(xLow).slider.getValue()<=120;
-            const auto message = bassOnly ? tr(*this,u8"X 低频 ≤ 120 Hz 时仅低音强度生效")
-                                          : tr(*this,u8"X 高频几乎不影响声音");
-            label(g,message,{288,11,359,36},13,muted,false,Justification::centredRight);
-        }
+        if (key == systemOn && control(xLow).slider.getValue()<=120)
+            label(g,tr(*this,u8"X 低频 ≤ 120 Hz 时仅低音强度生效"),{288,11,359,36},13,muted,false,Justification::centredRight);
         if (key == psyOn) label(g,tr(*this,u8"阶数"),{10,215,58,36},14,muted,true);
         if (key == vheOn) label(g,tr(*this,u8"环绕等级"),{16,56,b.getWidth()-32,28},15,muted,true);
-        if (key == speakerOn)
-        {
-            for (float x : { b.getCentreX()-42, b.getCentreX()+42 })
-            {
-                icon(g,speaker,{ x-37,80,74,74 },colour);
-                g.setColour(wash(colour,0.32f));
-                g.fillEllipse(x-9,116,18,18);
-            }
-            star(g, b.getCentreX(),97,9,peach);
-            star(g, b.getCentreX()+91,130,7,colour);
-            star(g, b.getCentreX()-94,109,8,purple);
-        }
         if (key == ceiling)
         {
             g.setColour(wash(colour));
             g.fillRoundedRectangle(b.getRight()-102,16,84,25,12);
             label(g,tr(*this,u8"常开"),{b.getRight()-102,16,84,25},14,accentText(colour),true);
         }
-        if (caption.isNotEmpty())
+        if (key == speakerOn)
+            label(g,tr(*this,caption),{62,43,b.getWidth()-85,32},14,muted,false,Justification::centredLeft);
+        else if (caption.isNotEmpty())
             label(g,tr(*this,caption),{10,b.getHeight()-56,b.getWidth()-20,34},14,muted);
     }
     Key key;

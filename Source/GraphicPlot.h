@@ -24,7 +24,7 @@ struct GraphicPlot final : Component
         selected = selections[index];
         bank = index;
         hover = -1;
-        undoable = redo = false;
+        clearHistory();
         for (int i=0; i<grid.size; ++i)
         {
             const auto name = titleOf(keyAt(i));
@@ -35,7 +35,7 @@ struct GraphicPlot final : Component
                 levels[i] = v;
                 if (initialising) return;
                 // A host edit supersedes the saved curve. Never undo automation.
-                if (!writing) undoable = redo = false;
+                if (!writing) clearHistory();
                 changed();
             }));
             const ScopedValueSetter<bool> guard(initialising,true);
@@ -247,6 +247,11 @@ struct GraphicPlot final : Component
     {
         if (dragging) return false;
         hover = -1;
+        const auto mods = k.getModifiers().getRawFlags();
+        if (mods==ModifierKeys::commandModifier && k.isKeyCode('Z')) return stepHistory(false);
+        if ((mods==ModifierKeys::commandModifier && k.isKeyCode('Y'))
+            || (mods==(ModifierKeys::commandModifier|ModifierKeys::shiftModifier) && k.isKeyCode('Z')))
+            return stepHistory(true);
         if (k==KeyPress::leftKey) select(selected-1);
         else if (k==KeyPress::rightKey) select(selected+1);
         else if (k==KeyPress::upKey) setGain(levels[selected]+0.1f);
@@ -264,15 +269,20 @@ struct GraphicPlot final : Component
         for (int i=0; i<grid.size; ++i) change(i,0);
         finish();
     }
-    void undo()
+    bool canUndo() const { return cursor>0; }
+    bool canRedo() const { return cursor<history.size(); }
+    bool stepHistory(bool forward)
     {
-        if (dragging || !undoable) return;
-        const auto target = previous;
-        const bool wasRedo = redo;
+        if (dragging || editing || !(forward ? canRedo() : canUndo())) return false;
+        // Each entry holds the other end of a gesture. Swap before replay
+        // so the same slot supplies the inverse operation.
+        const auto index = forward ? cursor++ : --cursor;
+        const auto target = std::exchange(history[index], levels);
+        editing = true;
         for (int i=0; i<grid.size; ++i) change(i,target[i]);
-        redo = !wasRedo;
         finish();
         changed();
+        return true;
     }
     void visibilityChanged() override { if (!isShowing()) { finish(); hover=-1; } }
     void finish()
@@ -288,9 +298,9 @@ struct GraphicPlot final : Component
 
     GraphicBank grid = graphicBanks[0];
     int selected = 0;
-    bool undoable = false, redo = false;
     std::function<void()> onChange, onType;
 private:
+    void clearHistory() { history.clear(); cursor=0; }
     float dbAt(float y) const { return jlimit(-12.0f,12.0f,(plot().getCentreY()-y)*24/plot().getHeight()); }
     void change(int i,float db)
     {
@@ -298,9 +308,11 @@ private:
         if (std::abs(levels[i]-target)<0.05f) return;
         if (!editing)
         {
-            previous = levels;
-            undoable = editing = true;
-            redo = false;
+            history.resize(cursor);
+            if (history.size()==32) history.erase(history.begin());
+            history.push_back(levels);
+            cursor = history.size();
+            editing = true;
         }
         // One continuous automation gesture per touched parameter per stroke.
         if (!touched[i]) { touched[i]=true; links[i]->beginGesture(); }
@@ -309,7 +321,9 @@ private:
     }
     State& state;
     OwnedArray<ParameterAttachment> links;
-    std::array<float,31> levels {}, previous {}, hz {};
+    std::array<float,31> levels {}, hz {};
+    std::vector<std::array<float,31>> history;
+    size_t cursor = 0;
     std::array<bool,31> touched {};
     std::array<int,4> selections {5,8,13,17};
     int bank = 0, hover = -1;

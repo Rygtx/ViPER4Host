@@ -1,6 +1,28 @@
 #include <type_traits>
 #include <viper/effects/IIRFilter.h>
 #include <viper/effects/ViPERDDC.h>
+#include <viper/effects/AnalogX.h>
+
+void AnalogX::Process(float* samples, uint32_t size)
+{
+    if (!enable_) return;
+    // Keep the input audible while Harmonic primes its history. Fade in the
+    // filtered signal per frame instead of muting entire blocks for 250 ms.
+    const auto ramp = std::max(1u, sampling_rate_ * 15 / 1000);
+    for (uint32_t i = 0; i < size; ++i)
+    {
+        if (freq_range_ < ramp) ++freq_range_;
+        const float mix = float(freq_range_) / ramp;
+        for (int c = 0; c < 2; ++c)
+        {
+            auto& sample = samples[2*i+c];
+            const double harmonic = harmonic_[c].Process(high_pass_[c].ProcessSample(sample));
+            const double low = low_pass_[c].ProcessSample(sample + harmonic * gain_);
+            const float wet = float(peak_[c].ProcessSample(low * 0.8));
+            sample = mix == 1 ? wet : sample + mix * (wet - sample);
+        }
+    }
+}
 
 void IIRFilter::Process(float* samples, uint32_t size)
 {

@@ -7,22 +7,32 @@ namespace viperhost
 {
 namespace
 {
-constexpr int stateVersion = 2;
+constexpr int stateVersion = 3;
 
 // Reject malformed parameter data before replacing any part of a project.
 // An invalid choice can otherwise reach the DSP as a bank or band index.
-bool validParameterData(const juce::XmlElement& xml)
+bool validParameterData(const juce::XmlElement& xml,const State& state)
 {
+    if (xml.getNumChildElements()!=numKeys) return false;
+    std::array<bool,numKeys> seen {};
     for (const auto* child : xml.getChildIterator())
     {
-        if (!child->hasTagName("PARAM") || !child->hasAttribute("value")) continue;
+        if (!child->hasTagName("PARAM")) return false;
+        const auto* param = state.getParameter(child->getStringAttribute("id"));
+        if (!param) return false;
+        const auto index = param->getParameterIndex();
+        if (index<0 || index>=numKeys || seen[index]) return false;
+        seen[index] = true;
         const auto text = child->getStringAttribute("value").trim().toStdString();
         if (text.empty()) return false;
         const auto* first = text.data();
         const auto* last = first + text.size();
         float value = 0;
-        const auto result = std::from_chars(first + (text.front()=='+'),last,value);
-        if (result.ec!=std::errc() || result.ptr!=last || !std::isfinite(value)) return false;
+        const auto result = std::from_chars(first,last,value);
+        const auto& range = param->getNormalisableRange();
+        if (result.ec!=std::errc() || result.ptr!=last || !std::isfinite(value)
+            || value<range.start || value>range.end
+            || (param->isDiscrete() && std::trunc(value)!=value)) return false;
     }
     return true;
 }
@@ -108,14 +118,6 @@ void Processor::prepareToPlay(double sampleRate, int)
         // The upstream FET constructor enables processing even though
         // CurrentParams() starts with a disabled compressor.
         engine->ApplyFetCompressor({});
-        // Reserve lazy work buffers in the two upstream crossover effects before playback.
-        Values warmup {};
-        for (int k = 0; k < numKeys; ++k)
-            warmup[k] = defs[k].initial;
-        warmup[imageOn] = warmup[triOn] = warmup[multiBands] = 1;
-        configure(warmup);
-        std::fill(frames.begin(), frames.end(), 0.0f);
-        engine->Process(frames, block);
     }
     reset();
     currentRate.store(hz);
@@ -157,12 +159,13 @@ void Processor::updateMix(bool snap) noexcept
     const bool held = auditionDry.load(std::memory_order_relaxed);
     const bool offline = (held || auditioning) && isNonRealtime();
     const bool leavingPreview = auditioning && offline;
-    auditioning = held && !offline;
-    const float target = auditioning || activeValues[bypass] > 0.5f ? 0.0f : 0.01f*activeValues[mix];
+    const bool preview = held && !offline;
+    const float target = preview || activeValues[bypass] > 0.5f ? 0.0f : 0.01f*activeValues[mix];
     // An offline bounce may start without a fresh prepareToPlay. Do not
     // include even the release fade from a live audition in the export.
     if (snap || leavingPreview) wetMix.setCurrentAndTargetValue(target);
     else wetMix.setTargetValue(target);
+    auditioning = preview || (auditioning && wetMix.isSmoothing());
 }
 
 void Processor::updateOutput(bool snap)
@@ -225,7 +228,7 @@ void Processor::configure(const Values& v)
     p.fet_compressor.enable = on(fetOn);
     configureCompressor(p.fet_compressor,v,fetKeys);
     auto& multi = p.multiband_compressor;
-    multi.enable = on(triOn);
+    multi.enable = false;
     const int count = on(multiBands) ? 5 : 3;
     multi.band_count = count;
     for (int i = 0; i < count; ++i)
@@ -233,9 +236,11 @@ void Processor::configure(const Values& v)
         if (i+1 < count) multi.crossover_frequencies[i] = crossover(v,count,i);
         const auto keys = multiKeys[bandIndex(count,i)];
         multi.bands[i].enable = on(keys.enabled());
+        if (multi.bands[i].enable && on(triOn)) multi.enable = true;
         configureCompressor(multi.bands[i],v,keys,!on(independentRatios));
     }
-    p.dynamic_system = { on(systemOn), (int)v[xLow], (int)v[xHigh], (int)v[yLow], (int)v[yHigh],
+    // The X high-pass branches cancel when summed by DynamicBass.
+    p.dynamic_system = { on(systemOn), (int)v[xLow], 5600, (int)v[yLow], (int)v[yHigh],
                          percent(sideLow), percent(sideHigh), percent(strength) };
     p.speaker_correction.enable = on(speakerOn);
 
@@ -369,12 +374,11 @@ void Processor::setStateInformation(const void* data, int size)
     if (auto xml = getXmlFromBinary(data, size))
     {
         if (!xml->hasTagName(state.state.getType()) || xml->getIntAttribute("parameterVersion") != stateVersion
-            || !validParameterData(*xml))
+            || !validParameterData(*xml,state) || !correction.restore(*xml))
             return;
         language.store(juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0)));
         xml->removeAttribute("editorLanguage");
         xml->removeAttribute("parameterVersion");
-        correction.restore(*xml);
         for (auto key : {irOn,ddcOn})
         {
             xml->removeAttribute(juce::String(defs[key].id)+"File");

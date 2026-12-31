@@ -82,7 +82,23 @@ struct CompressionCard final : Card
                 controls[i]->setBounds(342+125*(slot%3),49+106*(slot/3),125,103);
             }
             else controls[i]->setBounds(12+118*i,49,118,h);
-            switches[i]->setBounds(10+119*i,50+h,114,32);
+        }
+        // Share spare space across translated labels (e.g. Japanese attack
+        // and release) instead of truncating the longest two switches.
+        const auto face = font(14,true);
+        int widths[6], spare = 6*114;
+        for (int i=0; i<6; ++i)
+        {
+            widths[i] = 48 + (int)std::ceil(GlyphArrangement::getStringWidth(face,switches[i]->button.getTitle()));
+            spare -= widths[i];
+        }
+        int x = 10;
+        for (int i=0; i<6; ++i)
+        {
+            const int pad = spare/(6-i);
+            switches[i]->setBounds(x,50+h,widths[i]+pad,32);
+            x += widths[i]+pad+5;
+            spare -= pad;
         }
         controls.getLast()->setBounds(controls[1]->getBounds());
         for (int i=0; i<5; ++i)
@@ -102,6 +118,7 @@ struct CompressionCard final : Card
             sw->button.setTitle(text);
             sw->button.setTooltip(text);
         }
+        resized();
     }
     void paint(Graphics& g) override
     {

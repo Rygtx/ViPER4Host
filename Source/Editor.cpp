@@ -231,12 +231,12 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         add(tonePage,clarityOn,sparkle,{clarityGain},clarityMode);
         add(tonePage,spectrumOn,level,{spectrumFreq,exciter});
         add(tonePage,tubeOn,tube,{tubeDrive,tubeMix},tubeType);
-        add(tonePage,analogOn,wave,{},analogMode,u8"切换模型后预热约 0.25 秒");
+        add(tonePage,analogOn,wave,{},analogMode);
 
         add(bassPage,bassOn,wave,{bassFreq,bassGain},bassMode);
         add(bassPage,monoOn,note,{monoFreq,monoGain},monoMode);
         add(bassPage,psyOn,heart,{psyCut,psyIntensity,psyOriginal},psyOrder);
-        add(bassPage,systemOn,wave,{strength,sideLow,sideHigh,xLow,xHigh,yLow,yHigh});
+        add(bassPage,systemOn,wave,{strength,xLow,yLow,yHigh,sideLow,sideHigh});
 
         graphicCard = new GraphicCard(p.state);
         place(eqPage,graphicCard,{column,157,rackWidth,245});
@@ -263,10 +263,10 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         place(compressionPage,fet,{column,201,rackWidth,451});
         place(compressionPage,split,{column,201,rackWidth,451},1);
 
-        place(correctionPage,new CorrectionCard(p.state,p.correction,irOn),grid(0));
-        place(correctionPage,new CorrectionCard(p.state,p.correction,ddcOn),grid(1));
+        place(correctionPage,new CorrectionCard(p.state,p.correction,irOn),{column,157,rackWidth,206});
+        place(correctionPage,new CorrectionCard(p.state,p.correction,ddcOn),{column,376,rackWidth,167});
         place(correctionPage,new Card(p.state,speakerOn,speaker,purple,{},numKeys,u8"为小型扬声器调整频率响应"),
-              {column,411,rackWidth,241});
+              {column,556,rackWidth,96});
 
         add(outputPage,playOn,note,{playStrength,playMax,playLevel});
         add(outputPage,lufsOn,level,{target,maxGain},lufsSpeed);
@@ -449,7 +449,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             repaint(column,12,190,50);
         }
         meters.update(processor.peaks);
-        if (filesChanged || browser.isVisible()) browser.update();
+        browser.update();
         const bool canCompare = Processor::supportsRate(rate) && !global.button.getToggleState()
                               && blend.slider.getValue()>0 && !processor.isNonRealtime();
         if (canCompare != preview.isEnabled()) setAvailable(preview,canCompare);
@@ -537,7 +537,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             {
                 for (int i=0; i<split->picker.count; ++i)
                     if (split->picker.isOn(i)) return u8"圆点表示该段压缩已开启，点击色块编辑该段";
-                return u8"当前仅分频，选中频段后打开下方右侧的开关启用压缩";
+                return u8"各段均已关闭，选中频段后打开下方右侧的开关启用压缩";
             }
             return u8"上方开关控制多段压缩，下方开关控制选中的频段";
         }
