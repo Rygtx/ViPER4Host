@@ -18,6 +18,27 @@ void interactionTests(Processor& fx,Component& editor)
         c.mouseUp(pointerAt(c,end));
     };
 
+    // The same section contributes to both its own dot and the parent page's dot.
+    const auto dot = [&](const String& id)
+    {
+        auto* tab = find(editor,id);
+        const auto image = tab->createComponentSnapshot(tab->getLocalBounds());
+        const bool top = id.startsWith("tab");
+        return image.getPixelAt(tab->getWidth()-(top ? 7 : 16),top ? 8 : tab->getHeight()/2);
+    };
+    click("tab3");
+    click("spaceField");
+    const auto empty = dot("tab3");
+    set(reverbOn,1);
+    check(dot("tab3")==style::white && dot("spaceField")==style::purple,"Missing selected tab dots");
+    click("spaceHeadphones");
+    check(dot("spaceField")==style::purple && dot("spaceHeadphones")!=style::purple,"Wrong section dot");
+    click("tab0");
+    check(dot("tab3")==style::pink,"Missing background page dot");
+    set(reverbOn,0);
+    click("tab3");
+    check(dot("tab3")==empty && dot("spaceField")!=style::purple,"Stale tab dots");
+
     click("tab2");
     auto& curve = *dynamic_cast<ui::GraphicPlot*>(find(editor,"graphicPlot"));
     auto& panel = *find(editor,"tab0")->getParentComponent();

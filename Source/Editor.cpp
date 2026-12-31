@@ -150,9 +150,9 @@ struct Editor::Panel final : Component, private Timer
                 const float x = b.getCentreX() - tabContentWidth(title)*0.5f;
                 icon(g,id,{x,b.getCentreY()-9,18,18},col);
                 label(g,title,b.withLeft(x+23),tabSize(),col,true,Justification::centredLeft);
-                if (!active && (pages[i].enabled(0) || pages[i].enabled(1)))
+                if (pages[i].enabled(0) || pages[i].enabled(1))
                 {
-                    g.setColour(pink);
+                    g.setColour(active ? white : pink);
                     g.fillEllipse(b.getRight()-10,5,6,6);
                 }
             }));
@@ -174,7 +174,7 @@ struct Editor::Panel final : Component, private Timer
                       selected ? wash(purple,0.65f) : rim,selected ? 1.5f : 0);
                 icon(g,glyph,{x,b.getCentreY()-9,18,18},col);
                 label(g,title,b.withLeft(x+23),15,col,true,Justification::centredLeft);
-                if (!selected && pages[page].enabled(index))
+                if (pages[page].enabled(index))
                 {
                     g.setColour(purple);
                     g.fillEllipse(b.getRight()-19,b.getCentreY()-3,6,6);
