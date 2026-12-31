@@ -67,7 +67,8 @@ inline float crossover(const Values& v,int count,int i)
 // (A + 1/A) * (1/S - 1) + 2 stays positive through S = 5.0 (0.1 steps).
 // The envelope can still be at 12 dB immediately after a parameter change.
 inline float maxFilterQ(int shape) { return shape == 0 ? defs[filterQ].max : 5.0f; }
-std::optional<float> parseValue(Key, juce::String);
+enum class InputRange { clamp, reject };
+std::optional<float> parseValue(Key, juce::String, InputRange = InputRange::clamp);
 State::ParameterLayout makeLayout();
 void setValue(State&, Key, float);
 }

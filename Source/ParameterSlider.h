@@ -179,7 +179,7 @@ struct NumericLabel : juce::Label
         const auto normal = editor->findColour(juce::TextEditor::textColourId);
         editor->onTextChange = [this,editor,normal]
         {
-            const auto colour = parseValue(key,editor->getText()) ? normal : juce::Colour(0xffb12e4e);
+            const auto colour = parseValue(key,editor->getText(),InputRange::reject) ? normal : juce::Colour(0xffb12e4e);
             editor->setColour(juce::TextEditor::textColourId,colour);
             editor->applyColourToAllText(colour);
         };

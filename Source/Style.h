@@ -200,6 +200,17 @@ struct Look final : LookAndFeel_V4
         value.addCentredArc(cx,cy,radius,radius,0,start,angle,true);
         line(g,rail,wash(c,0.18f),thickness);
         if (pos > 0) line(g,value,hot ? solid(c) : c,thickness);
+        // Follow the same mapping as the pointer, including logarithmic axes.
+        if (s.isDoubleClickReturnEnabled())
+        {
+            const auto home = (float)s.valueToProportionOfLength(s.getDoubleClickReturnValue());
+            if (home>=0 && home<=1 && std::abs(pos-home)>0.015f)
+            {
+                const float a = start+home*(end-start);
+                g.setColour(ink);
+                g.drawLine({at(a,radius-thickness*0.65f),at(a,radius+thickness*0.65f)},1.6f);
+            }
+        }
         const float r = radius - thickness * 1.17f;
         const Box body(cx-r, cy-r, r*2,r*2);
         g.setColour(ink.withAlpha(0.10f));
@@ -238,7 +249,7 @@ struct Look final : LookAndFeel_V4
         }
         else
         {
-            const float from = bipolar && s.getMinimum() == -s.getMaximum() ? reference : (float)x;
+            const float from = bipolar ? reference : (float)x;
             g.fillRoundedRectangle(std::min(from,cx),cy-3,std::abs(cx-from),6,3);
             if (hasReference) g.fillRoundedRectangle(reference-1,cy-7,2,14,1);
         }

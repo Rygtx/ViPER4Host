@@ -18,7 +18,7 @@ juce::String Definition::format(float value) const
     return juce::String(std::abs(value) < 0.5f * step ? 0.0f : value, digits) + unit;
 }
 
-std::optional<float> parseValue(Key key, juce::String text)
+std::optional<float> parseValue(Key key, juce::String text, InputRange range)
 {
     const auto& d = defs[key];
     text = text.trim().replaceCharacter(',', '.').replaceCharacter(0x2212, '-').replaceCharacter(0xff1a, ':');
@@ -47,6 +47,7 @@ std::optional<float> parseValue(Key key, juce::String text)
         return {};
     const float value = numeric.getFloatValue() * scale;
     if (!std::isfinite(value)) return {};
+    if (range == InputRange::reject && (value < d.min || value > d.max)) return {};
     return juce::jlimit(d.min, d.max, value);
 }
 

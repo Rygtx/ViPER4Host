@@ -1,12 +1,31 @@
 #include "Processor.h"
 #include "Editor.h"
 #include <viper/ViPER.h>
+#include <charconv>
 
 namespace viperhost
 {
 namespace
 {
 constexpr int stateVersion = 2;
+
+// Reject malformed parameter data before replacing any part of a project.
+// An invalid choice can otherwise reach the DSP as a bank or band index.
+bool validParameterData(const juce::XmlElement& xml)
+{
+    for (const auto* child : xml.getChildIterator())
+    {
+        if (!child->hasTagName("PARAM") || !child->hasAttribute("value")) continue;
+        const auto text = child->getStringAttribute("value").trim().toStdString();
+        if (text.empty()) return false;
+        const auto* first = text.data();
+        const auto* last = first + text.size();
+        float value = 0;
+        const auto result = std::from_chars(first + (text.front()=='+'),last,value);
+        if (result.ec!=std::errc() || result.ptr!=last || !std::isfinite(value)) return false;
+    }
+    return true;
+}
 
 float gain(float db) { return juce::Decibels::decibelsToGain(db); }
 float finite(float x) { return std::isfinite(x) ? x : 0.0f; }
@@ -133,6 +152,19 @@ void Processor::reset()
     }
 }
 
+void Processor::updateMix(bool snap) noexcept
+{
+    const bool held = auditionDry.load(std::memory_order_relaxed);
+    const bool offline = (held || auditioning) && isNonRealtime();
+    const bool leavingPreview = auditioning && offline;
+    auditioning = held && !offline;
+    const float target = auditioning || activeValues[bypass] > 0.5f ? 0.0f : 0.01f*activeValues[mix];
+    // An offline bounce may start without a fresh prepareToPlay. Do not
+    // include even the release fade from a live audition in the export.
+    if (snap || leavingPreview) wetMix.setCurrentAndTargetValue(target);
+    else wetMix.setTargetValue(target);
+}
+
 void Processor::updateOutput(bool snap)
 {
     const auto& v = activeValues;
@@ -141,7 +173,7 @@ void Processor::updateOutput(bool snap)
         if (snap) ramp.setCurrentAndTargetValue(value);
         else ramp.setTargetValue(value);
     };
-    set(wetMix,v[bypass] > 0.5f ? 0.0f : 0.01f*v[mix]);
+    if (snap) updateMix(true);
     // Ramp the effective gain once per channel. Simultaneous changes to
     // output, pan and trim then follow a straight line between the endpoints.
     const float level = gain(v[output]);
@@ -254,6 +286,9 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
         updateOutput(false);
         if (engine) configure(activeValues);
     }
+    // Compare through the same delay and 15 ms fade, without reconfiguring
+    // the DSP or overwriting mix/bypass automation received during the hold.
+    updateMix(false);
     float peak[2] {};
     auto* l = buffer.getWritePointer(0);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
@@ -296,7 +331,7 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
             dry[0][writeIndex] = finite(l[j]);
             dry[1][writeIndex] = r ? finite(r[j]) : dry[0][writeIndex];
             writeIndex = (writeIndex + 1) % latency;
-            l[j] = r ? a : (a + b) * 0.5f;
+            l[j] = r ? a : a*0.5f + b*0.5f;
             if (r) r[j] = b;
             peak[0] = std::max(peak[0], std::abs(l[j]));
             peak[1] = std::max(peak[1], std::abs(r ? r[j] : l[j]));
@@ -333,7 +368,8 @@ void Processor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size))
     {
-        if (!xml->hasTagName(state.state.getType()) || xml->getIntAttribute("parameterVersion") != stateVersion)
+        if (!xml->hasTagName(state.state.getType()) || xml->getIntAttribute("parameterVersion") != stateVersion
+            || !validParameterData(*xml))
             return;
         language.store(juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0)));
         xml->removeAttribute("editorLanguage");

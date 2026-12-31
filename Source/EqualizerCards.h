@@ -132,7 +132,7 @@ struct GraphicCard final : PlotCard
         number.onEditorShow = [this]{ typing = graph.selected; };
         number.onTextChange = [this]
         {
-            const auto db = parseValue(graph.keyAt(graph.selected),number.getText());
+            const auto db = parseValue(graph.keyAt(graph.selected),number.getText(),InputRange::reject);
             if (db) graph.setGain(*db);
             refresh();
         };

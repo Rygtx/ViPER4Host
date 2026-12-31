@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <unordered_map>
 
 namespace viperhost::style
 {
@@ -9,6 +10,21 @@ inline juce::String translate(int language, const juce::String& source)
     if (language == 0 || source.isEmpty()) return source;
     struct Row { juce::String zh, en, ja; };
     static const Row rows[] {
+        #define EFFECT_HELP(key,zh,en,ja) {zh,en,ja},
+        #include "EffectHelp.inc"
+        #undef EFFECT_HELP
+        { u8"效果总览", u8"Effects", u8"一覧" },
+        { u8"已开启", u8"Enabled", u8"オン" },
+        { u8"当前直通", u8"Unavailable", u8"処理なし" },
+        { u8"点选模块定位，Esc 返回。实心点表示已开启，叹号表示该模块直通", u8"Select a module to jump. Esc returns. A solid dot means on, ! means unavailable.", u8"選択で移動、Esc で戻る。● はオン、! は処理なし" },
+        { u8"按住听原声", u8"Hold for dry", u8"長押しで原音" },
+        { u8"正在听原声", u8"Hearing dry", u8"原音を試聴中" },
+        { u8"按住鼠标或空格听原声，松开恢复。原声不经过增益和限幅器", u8"Hold the mouse or Space for dry. Release to return. Dry skips gain and limiting.", u8"マウスかスペースを押す間は原音。ゲインとリミッターは通りません" },
+        { u8"短线记录最高采样峰值，点击清除。超过 0 dBFS 时显示红色警告", u8"Hover to read held sample peaks. Click to clear. Red warns above 0 dBFS.", u8"マウスを重ねて最大ピークを確認。クリックで消去。0 dBFS 超で赤く警告" },
+        { u8"输入无效或超出范围，保留原值", u8"Invalid or out of range. The previous value will be kept.", u8"入力が無効または範囲外のため元の値を保持します" },
+        { u8"输出超过 0 dBFS，悬停查看峰值，点击电平表清除记录", u8"Output exceeded 0 dBFS. Hover to check peaks or click the meter to clear.", u8"出力が 0 dBFS を超えました。メーターでピークを確認、クリックで消去" },
+        { u8"开关数量不含限幅器，点击查看各模块状态", u8"The count excludes the limiter. Click to see each module.", u8"リミッターを除くオンの数です。クリックで一覧を表示" },
+        { u8"原声试听中，松开恢复当前设置", u8"Listening to dry audio. Release to return to the current mix.", u8"原音を試聴中。離すと現在のミックスに戻ります" },
         { u8"压缩", u8"Compress", u8"圧縮" },
         { u8"校正", u8"Correction", u8"補正" },
         { u8"防爆音", u8"Fade in", u8"フェード" },
@@ -20,7 +36,7 @@ inline juce::String translate(int language, const juce::String& source)
         { u8"标准", u8"Normal", u8"標準" },
         { u8"快速", u8"Fast", u8"速い" },
         { u8"X 低频 ≤ 120 Hz 时仅低音强度生效", u8"X low ≤ 120 Hz uses bass strength only", u8"X 低域 ≤ 120 Hz では低音強度のみ有効" },
-        { u8"X 高频在当前算法中相消", u8"X high cancels out in this algorithm", u8"現方式では X 高域が相殺されます" },
+        { u8"X 高频几乎不影响声音", u8"X high has almost no audible effect", u8"X 高域は音にほぼ影響しません" },
         { u8"X 低频", u8"X low", u8"X 低域" },
         { u8"X 高频", u8"X high", u8"X 高域" },
         { u8"Y 低频", u8"Y low", u8"Y 低域" },
@@ -43,8 +59,8 @@ inline juce::String translate(int language, const juce::String& source)
         { u8"自动拐点", u8"Auto knee", u8"自動ニー" },
         { u8"补偿增益", u8"Makeup", u8"補正ゲイン" },
         { u8"自动补偿", u8"Auto gain", u8"自動補正" },
-        { u8"自动启动", u8"Auto atk.", u8"自動開始" },
-        { u8"自动释放", u8"Auto rel.", u8"自動解除" },
+        { u8"自动启动", u8"Auto atk.", u8"自動アタック" },
+        { u8"自动释放", u8"Auto rel.", u8"自動リリース" },
         { u8"拐点倍率", u8"Knee factor", u8"ニー倍率" },
         { u8"最大启动", u8"Max attack", u8"最大開始" },
         { u8"最大释放", u8"Max release", u8"最大解除" },
@@ -201,14 +217,14 @@ inline juce::String translate(int language, const juce::String& source)
         { u8"关闭自动拐点后生效", u8"Turn off Auto knee to use this setting.", u8"自動ニーをオフにすると有効" },
         { u8"开启独立压缩比后生效", u8"Turn on Per-band ratio to use this setting.", u8"個別比率をオンにすると有効" },
         { u8"关闭独立压缩比后生效", u8"Turn off Per-band ratio to use this setting.", u8"個別比率をオフにすると有効" },
-        { u8"关闭自动启动后生效", u8"Turn off Auto attack to set the attack manually.", u8"自動開始をオフにすると有効" },
-        { u8"关闭自动释放后生效", u8"Turn off Auto release to set the release manually.", u8"自動解除をオフにすると有効" },
+        { u8"关闭自动启动后生效", u8"Turn off Auto attack to set the attack manually.", u8"自動アタックをオフにすると有効" },
+        { u8"关闭自动释放后生效", u8"Turn off Auto release to set the release manually.", u8"自動リリースをオフにすると有効" },
         { u8"关闭自动补偿后生效", u8"Turn off Auto gain to set makeup gain manually.", u8"自動補正をオフにすると有効" },
         { u8"开启自动补偿后生效", u8"Turn on Auto gain to use this setting.", u8"自動補正をオンにすると有効" },
         { u8"开启自动拐点后生效", u8"Turn on Auto knee to use this setting.", u8"自動ニーをオンにすると有効" },
-        { u8"开启自动启动后生效", u8"Turn on Auto attack to use this setting.", u8"自動開始をオンにすると有効" },
-        { u8"开启自动释放后生效", u8"Turn on Auto release to use this setting.", u8"自動解除をオンにすると有効" },
-        { u8"开启自动启动或自动释放后生效", u8"Turn on Auto attack or Auto release to use this setting.", u8"自動開始または自動解除をオンにすると有効" },
+        { u8"开启自动启动后生效", u8"Turn on Auto attack to use this setting.", u8"自動アタックをオンにすると有効" },
+        { u8"开启自动释放后生效", u8"Turn on Auto release to use this setting.", u8"自動リリースをオンにすると有効" },
+        { u8"开启自动启动或自动释放后生效", u8"Turn on Auto attack or Auto release to use this setting.", u8"自動アタックまたは自動リリースをオンにすると有効" },
         { u8"开启自动补偿或自动拐点后生效", u8"Turn on Auto gain or Auto knee to use this setting.", u8"自動補正または自動ニーをオンにすると有効" },
         { u8"语言", u8"Language", u8"言語" },
         { u8"右声道延迟", u8"Delay right", u8"右を遅延" },
@@ -222,8 +238,15 @@ inline juce::String translate(int language, const juce::String& source)
         { u8"经典", u8"Classic", u8"クラシック" },
         { u8"浓郁", u8"Deep", u8"ディープ" },
     };
-    for (const auto& row : rows)
-        if (row.zh == source) return language == 1 ? row.en : row.ja;
+    static const auto index = []
+    {
+        std::unordered_map<juce::String,const Row*> lookup;
+        lookup.reserve(std::size(rows));
+        for (const auto& row : rows) lookup.emplace(row.zh,&row);
+        return lookup;
+    }();
+    if (const auto it = index.find(source); it != index.end())
+        return language == 1 ? it->second->en : it->second->ja;
     return source;
 }
 }

@@ -1,4 +1,6 @@
 #include "Processor.h"
+#include "EffectBrowser.h"
+#include "Listening.h"
 #include "CompressionCards.h"
 #include "CorrectionCard.h"
 #include "PadCard.h"
@@ -233,6 +235,19 @@ void audioTests(Processor& fx)
         AudioProcessor::copyXmlToBinary(*xml,unsupported);
         fx.setStateInformation(unsupported.getData(),(int)unsupported.getSize());
         check(fx.readValues() == current && fx.language.load() == 0, "Unsupported state changed settings");
+    }
+    xml->setAttribute("parameterVersion",2);
+    auto* bank = xml->getChildByAttribute("id","eqBands");
+    check(bank && bank->hasTagName("PARAM"),"Missing bank in saved state");
+    for (const auto* invalid : {"NaN","-inf","1e500","3x",""})
+    {
+        bank->setAttribute("value",invalid);
+        MemoryBlock corrupt;
+        AudioProcessor::copyXmlToBinary(*xml,corrupt);
+        const auto revision = fx.correction.revision.load();
+        fx.setStateInformation(corrupt.getData(),(int)corrupt.getSize());
+        check(fx.readValues()==current && fx.language.load()==0 && fx.correction.revision.load()==revision,
+              "Corrupt state changed settings");
     }
     fx.reset();
     AudioBuffer<float> buf(2,1024);
@@ -648,7 +663,8 @@ void inputTests(Processor& fx, Component& editor)
         check(std::abs(fx.readValues()[k]-expected) < 0.0001f,"Text entry " + text);
     };
     type(output,u8"−4,25 dB",-4.2f);
-    type(output,"19 dB",6);
+    type(output,"19 dB",-4.2f);
+    type(output,"-100 dB",-4.2f);
     type(pan,"L 37%",-37);
     type(pan,"R 82",82);
     type(pan,"L -37",82);
@@ -748,7 +764,7 @@ void layoutTests(Component& panel)
     };
     for (auto* child : panel.getChildren())
     {
-        if (auto* tab = dynamic_cast<ui::Action*>(child))
+        if (auto* tab = dynamic_cast<ui::Action*>(child); tab && tab->row)
         {
             const float size = tab->getComponentID().startsWith("tab") ? (style::localeOf(*tab)==0 ? 16.5f : 14.5f) : 15.0f;
             fits(tab->getTitle(),style::font(size,true),tab->getWidth()-23-8);
@@ -943,6 +959,40 @@ void previewAudio(Processor& fx)
 #include "ConvolutionTests.inc"
 #include "ParameterCoverage.inc"
 #include "InteractionTests.inc"
+#include "ListeningTests.inc"
+
+// Measure the editor work caused by a live analyser and meter refresh.
+// Both use the same clip and software renderer for repeatable comparisons.
+void editorBenchmark(Processor& fx)
+{
+    fx.prepareToPlay(48000,512);
+    std::unique_ptr<AudioProcessorEditor> editor(fx.createEditorIfNeeded());
+    auto& langs = *dynamic_cast<ComboBox*>(find(*editor,"language"));
+    previewAudio(fx);
+    Image frame(Image::RGB,editor->getWidth(),editor->getHeight(),true);
+    for (int lang : {1,2,3})
+    {
+        langs.setSelectedId(lang,sendNotificationSync);
+        for (bool full : {false,true})
+        {
+            const int n = full ? 8 : 32;
+            std::array<double,5> costs;
+            for (auto& cost : costs)
+            {
+                const auto start = Time::getMillisecondCounterHiRes();
+                for (int i=0;i<n;++i)
+                {
+                    Graphics g(frame);
+                    if (!full) g.reduceClipRegion(38,106,238,328);
+                    editor->paintEntireComponent(g,false);
+                }
+                cost = (Time::getMillisecondCounterHiRes()-start)/n;
+            }
+            std::sort(costs.begin(),costs.end());
+            std::cout<<"paint "<<lang<<" "<<(full ? "full" : "meters")<<" "<<costs[2]<<" ms"<<std::endl;
+        }
+    }
+}
 
 void editorTests(Processor& fx, bool screenshots)
 {
@@ -1067,9 +1117,19 @@ try
 {
     juce::ScopedJuceInitialiser_GUI gui;
     viperhost::Processor processor;
+    if (argc > 1 && juce::String(argv[1]) == "--benchmark-ui")
+    {
+        editorBenchmark(processor);
+        return 0;
+    }
     if (argc > 1 && juce::String(argv[1]) == "--benchmark")
     {
         benchmark(processor);
+        return 0;
+    }
+    if (argc > 1 && juce::String(argv[1]) == "--window")
+    {
+        listeningTests(true,true);
         return 0;
     }
     defaultTests(processor);
@@ -1084,6 +1144,7 @@ try
     convolutionTests(processor);
     tapTests();
     spectrumTests(processor);
+    listeningTests(argc > 1 && juce::String(argv[1]) == "--screenshots",false);
     editorTests(processor,argc > 1 && juce::String(argv[1]) == "--screenshots");
     processor.releaseResources();
     return 0;

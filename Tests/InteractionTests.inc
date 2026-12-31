@@ -261,7 +261,10 @@ void interactionTests(Processor& fx,Component& editor)
         auto& first = multi.control(a);
         auto& second = multi.control(b);
         const auto hz = get(b);
+        const auto previous = get(a);
         first.number.setText("20 kHz",sendNotificationSync);
+        check(get(a)==previous,"Out-of-range crossover was applied");
+        first.number.setText("19 kHz",sendNotificationSync);
         check(get(a)==hz-1 && get(b)==hz,"Typing a split moved its neighbour");
         first.slider.nudge(1);
         check(get(a)==hz-1,"Keyboard crossed a split");

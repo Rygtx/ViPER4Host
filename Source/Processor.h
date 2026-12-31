@@ -46,6 +46,8 @@ public:
     Correction correction;
     std::atomic<int> language { 0 }; // Editor preference, outside the automation parameter list.
     std::atomic<int> currentRate { 0 };
+    // Momentary editor audition. Never serialised or exposed to automation.
+    std::atomic<bool> auditionDry { false };
     static bool supportsRate(int rate) { return rate >= 44100 && rate <= 192000; }
 
 private:
@@ -63,6 +65,8 @@ private:
     std::array<std::array<float, latency>, 2> dry {};
     int writeIndex = 0;
     juce::SmoothedValue<float> wetMix, leftTrim, rightTrim;
+    void updateMix(bool reset) noexcept;
+    bool auditioning = false;
     std::array<SoftwareLimiter, 2> limiters;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };

@@ -1,7 +1,8 @@
 #include "Editor.h"
 #include "ChannelCard.h"
 #include "CompressionCards.h"
-#include "CorrectionCard.h"
+#include "EffectBrowser.h"
+#include "Listening.h"
 #include "PadCard.h"
 #include "Spectrum.h"
 
@@ -12,6 +13,17 @@ namespace
 {
 constexpr int panelW = 1064, panelH = 680;
 constexpr int column = 312, rackWidth = 732;
+
+void drawMonitor(Graphics& g)
+{
+    const Box monitor(20,91,274,349);
+    g.setColour(ink.withAlpha(0.13f));
+    g.fillRoundedRectangle(monitor.translated(0,3),20);
+    g.setGradientFill(ColourGradient(monitorTop,monitor.getTopLeft(),monitorBottom,monitor.getBottomRight(),false));
+    g.fillRoundedRectangle(monitor,20);
+    g.setColour(white.withAlpha(0.14f));
+    g.drawHorizontalLine(344,40,274);
+}
 
 void drawBackdrop(Graphics& g, int language, const String& hint)
 {
@@ -35,58 +47,15 @@ void drawBackdrop(Graphics& g, int language, const String& hint)
     g.setColour(ink);
     g.setFont(Font(FontOptions("Segoe UI",33,Font::bold)).withExtraKerningFactor(-0.035f));
     g.drawText("ViPER4Host",88,11,205,50,Justification::centredLeft);
-    label(g,translate(language,u8"语言"),{594,15,86,44},15,muted,true);
     plate(g,{column,91,rackWidth,50},17,white,rim,2);
-    const Box monitor(20,91,274,349);
-    g.setColour(ink.withAlpha(0.13f));
-    g.fillRoundedRectangle(monitor.translated(0,3),20);
-    g.setGradientFill(ColourGradient(monitorTop,monitor.getTopLeft(),monitorBottom,monitor.getBottomRight(),false));
-    g.fillRoundedRectangle(monitor,20);
-    g.setColour(white.withAlpha(0.14f));
-    g.drawHorizontalLine(344,40,274);
+    drawMonitor(g);
 
     plate(g,{20,454,274,194},20);
     icon(g,equaliser,{40,471,20,20},purple);
-    label(g,translate(language,u8"主控"),{69,464,200,34},18.5f,ink,true,Justification::centredLeft);
+    label(g,translate(language,u8"主控"),{69,464,72,34},18.5f,ink,true,Justification::centredLeft);
     label(g,"ViPERDSP    /    ViPER4Host    " JucePlugin_VersionString, {20,650,274,27},13,muted,true);
     label(g,translate(language,hint),{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
 }
-
-struct Meters final : Component
-{
-    void update(Processor& processor)
-    {
-        bool changed = false;
-        for (int i = 0; i < 2; ++i)
-        {
-            const float peak = processor.peaks[i].exchange(0);
-            const float now = std::max(Decibels::gainToDecibels(peak,-60.0f), db[i]-1.1f);
-            changed |= now != db[i];
-            db[i] = now;
-        }
-        if (changed) repaint();
-    }
-    void paint(Graphics& g) override
-    {
-        label(g,tr(*this,u8"输出电平"),{0,0,120,24},16,white,true,Justification::centredLeft);
-        label(g,"PEAK  /  dBFS",{120,0,112,24},13,monitorText,true,Justification::centredRight);
-        for (int i = 0; i < 2; ++i)
-        {
-            const float y = 31.0f + i*24;
-            label(g,i ? "R" : "L",{0,y,14,20},14,channels[i],true,Justification::centredLeft);
-            for (int j = 0; j < 28; ++j)
-            {
-                const float threshold = -60.0f + (j+1)*60.0f/28;
-                const auto c = threshold > -4 ? Colour(0xffff786e) : threshold > -12 ? Colour(0xffffc779) : channels[i];
-                g.setColour(db[i] >= threshold ? c : white.withAlpha(0.13f));
-                g.fillRoundedRectangle(18+j*5.85f,y+3,4.3f,14,1.2f);
-            }
-            label(g,db[i] <= -60 ? String(u8"−∞") : String(db[i],1),{184,y,48,20},
-                  14,db[i] >= -0.1f ? Colour(0xffff9089) : white,true,Justification::centredRight);
-        }
-    }
-    float db[2] { -60,-60 };
-};
 
 }
 
@@ -107,7 +76,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     };
 
     explicit Panel(Processor& p)
-        : processor(p), spectrum(p.spectrum), global(p.state,bypass,pink), blend(p.state,mix,purple), volume(p.state,output,pink)
+        : processor(p), spectrum(p.spectrum), preview(p.auditionDry), global(p.state,bypass,pink), blend(p.state,mix,purple), volume(p.state,output,pink)
     {
         setLookAndFeel(&look);
         setSize(panelW,panelH);
@@ -118,10 +87,43 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         };
         put(spectrum,38,106,238,236);
         put(meters,41,352,232,82);
+        for (auto& peak : processor.peaks) peak.exchange(0);
+        put(preview,143,465,135,32);
         put(blend,34,508,246,55);
         put(volume,34,575,246,55);
         put(global,897,13,146,48);
-        put(languages,686,15,184,44);
+        put(browser.launch,511,15,167,44);
+        put(languages,695,15,184,44);
+        addChildComponent(browser);
+        browser.setBounds(column,157,rackWidth,495);
+        browser.launch.onClick = [this]
+        {
+            if (browser.isVisible()) showPage(currentPage);
+            else
+            {
+                browser.update();
+                showPage(currentPage,true);
+            }
+        };
+        browser.navigate = [this](EffectBrowser::Entry& entry)
+        {
+            pages[entry.page].selected = entry.section;
+            // A zoomed graph hides the other EQ. Uncover the requested one.
+            if (entry.page==eqPage)
+                for (auto* card : std::array<PlotCard*,2>{graphicCard,dynamicCard})
+                    if (card!=&entry.card && card->zoom.getToggleState())
+                    {
+                        card->zoom.setToggleState(false,dontSendNotification);
+                        card->updateZoomTitle();
+                    }
+            showPage(entry.page);
+            highlighted = &entry.card;
+            highlightTicks = 32;
+            auto* target = entry.card.toggle ? static_cast<Component*>(&entry.card.toggle->button)
+                                             : &entry.card.control(ceiling).slider;
+            if (target->isShowing() && target->isEnabled()) target->grabKeyboardFocus();
+            repaint(entry.card.getBounds());
+        };
         languages.addItem(u8"简体中文",1);
         languages.addItem("English",2);
         languages.addItem(u8"日本語",3);
@@ -199,10 +201,12 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         {
             addChildComponent(pages[page].cards[section].add(card));
             card->setBounds(bounds);
+            browser.add(*card,page,section);
             if (card->toggle)
                 card->toggle->button.onClick = [this,page,card]
                 {
                     card->repaint();
+                    browser.update();
                     tabs[page]->repaint();
                     for (auto* t : pages[page].subTabs) t->repaint();
                 };
@@ -269,6 +273,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         place(outputPage,new ChannelCard(p.state),grid(2));
         add(outputPage,ceiling,shield,{ceiling});
 
+        browser.layout(tabs);
         translateEditor();
         showPage(tonePage);
         timerCallback();
@@ -310,6 +315,11 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     }
     void paintOverChildren(Graphics& g) override
     {
+        if (highlighted)
+        {
+            g.setColour(solid(highlighted->colour).withAlpha(std::min(1.0f,highlightTicks/14.0f)));
+            g.drawRoundedRectangle(highlighted->getBounds().toFloat().reduced(2).withTrimmedBottom(3),18,2);
+        }
         if (!dropping) return;
         const Box b(column,157,rackWidth,491);
         plate(g,b,19,white.withAlpha(0.94f),dropping->colour,0);
@@ -318,25 +328,30 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
               b.translated(0,24),18,accentText(dropping->colour),true);
     }
 
-    void showPage(int index)
+    void showPage(int index, bool overview=false)
     {
+        if (highlighted) repaint(highlighted->getBounds());
+        highlighted = nullptr;
+        browser.setVisible(overview);
+        browser.launch.setToggleState(overview,dontSendNotification);
         currentPage = index;
         repaint(column,652,rackWidth,28);
         for (int i = 0; i < tabs.size(); ++i)
         {
             tabs[i]->selectIn(tabs,i==index);
+            if (overview) tabs[i]->setToggleState(false,dontSendNotification);
             auto& page = pages[i];
             for (int j=0; j<page.subTabs.size(); ++j)
             {
                 page.subTabs[j]->selectIn(page.subTabs,j==page.selected);
-                page.subTabs[j]->setVisible(i==index);
+                page.subTabs[j]->setVisible(i==index && !overview);
             }
             for (int j=0; j<2; ++j)
                 for (auto* card : page.cards[j])
                 {
                     const bool hidden = (card==graphicCard && dynamicCard->zoom.getToggleState())
                                      || (card==dynamicCard && graphicCard->zoom.getToggleState());
-                    card->setVisible(i==index && j==page.selected && !hidden);
+                    card->setVisible(!overview && i==index && j==page.selected && !hidden);
                 }
         }
         const Rectangle<int> full {column,157,rackWidth,495};
@@ -346,6 +361,12 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     bool keyPressed(const KeyPress& key) override
     {
+        if (key==KeyPress::escapeKey && browser.isVisible())
+        {
+            showPage(currentPage);
+            if (browser.launch.isShowing()) browser.launch.grabKeyboardFocus();
+            return true;
+        }
         if (key==KeyPress::escapeKey && currentPage==eqPage)
             for (auto* card : std::array<PlotCard*,2>{graphicCard,dynamicCard})
                 if (card->zoom.getToggleState())
@@ -385,6 +406,9 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             x += tabContentWidth(tab->getTitle()) + spare/tabs.size();
             tab->setBounds(left,96,roundToInt(x)-left,40);
         }
+        preview.translateControl();
+        meters.translateControl();
+        browser.update(true);
         blend.translateControl();
         volume.translateControl();
         for (auto& page : pages)
@@ -398,12 +422,17 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     void timerCallback() override
     {
-        meters.update(processor);
+        if (highlighted)
+        {
+            if (--highlightTicks < 14) repaint(highlighted->getBounds());
+            if (highlightTicks==0) highlighted = nullptr;
+        }
         const auto hz = processor.currentRate.load();
         spectrum.update(hz);
         if (look.language != processor.language.load()) translateEditor();
         const auto revision = processor.correction.revision.load();
-        if (rate != hz || revision != fileRevision)
+        const bool filesChanged = rate != hz || revision != fileRevision;
+        if (filesChanged)
         {
             fileRevision = revision;
             for (auto* c : pages[correctionPage].cards[0])
@@ -416,8 +445,14 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         {
             rate = hz;
             dynamicCard->plot.setRate(rate);
-            repaint(column,15,280,44);
+            meters.clearHold();
+            repaint(column,12,190,50);
         }
+        meters.update(processor.peaks);
+        if (filesChanged || browser.isVisible()) browser.update();
+        const bool canCompare = Processor::supportsRate(rate) && !global.button.getToggleState()
+                              && blend.slider.getValue()>0 && !processor.isNonRealtime();
+        if (canCompare != preview.isEnabled()) setAvailable(preview,canCompare);
         const auto current = hint();
         if (current != lastHint)
         {
@@ -428,7 +463,22 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     String hint() const
     {
+        if (auto* edit = dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()); edit && isParentOf(edit))
+            if (const auto* label = edit->findParentComponentOfClass<NumericLabel>())
+                if (!parseValue(label->key,edit->getText(),InputRange::reject))
+                    return u8"输入无效或超出范围，保留原值";
+        if (browser.isVisible())
+        {
+            const auto* over = Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+            for (const auto* item : browser.entries)
+                if (over==&item->jump || item->jump.hasKeyboardFocus(false)) return item->hint();
+            return u8"点选模块定位，Esc 返回。实心点表示已开启，叹号表示该模块直通";
+        }
+        if (processor.auditionDry.load()) return u8"原声试听中，松开恢复当前设置";
         if (rate && !Processor::supportsRate(rate)) return u8"当前只播放原声，请使用 44.1–192 kHz 采样率";
+        if (Desktop::getInstance().getMainMouseSource().getComponentUnderMouse()==&meters)
+            return meters.held[0]>0 || meters.held[1]>0 ? u8"输出超过 0 dBFS，悬停查看峰值，点击电平表清除记录"
+                                                      : u8"短线记录最高采样峰值，点击清除。超过 0 dBFS 时显示红色警告";
         if (global.button.getToggleState()) return u8"已旁路，点击右上角的「已旁路」恢复效果";
         if (blend.slider.getValue()==0) return u8"干湿比为 0%，向右拖动左侧干湿比试听效果";
 
@@ -438,6 +488,10 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const auto* over = mouse.getComponentUnderMouse();
         if (over && isParentOf(over))
         {
+            if (over==&preview) return u8"按住鼠标或空格听原声，松开恢复。原声不经过增益和限幅器";
+            if (over==&browser.launch) return u8"开关数量不含限幅器，点击查看各模块状态";
+            if (const auto* card = over->findParentComponentOfClass<Card>(); card && card->toggle && over==&card->toggle->button)
+                if (const auto help = effectHelp(card->key); help.isNotEmpty()) return help;
             if (over==&spectrum) return u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁";
             if (over==&global.button) return u8"切换原声与效果声，保留所有设置";
             const auto* c = over->findParentComponentOfClass<Control>();
@@ -493,18 +547,30 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     void paint(Graphics& g) override
     {
-        drawBackdrop(g,look.language,hint());
+        // Both live components sit entirely within the opaque monitor.
+        // There is no need to lay out the toolbar and footer at 25 Hz.
+        if (Rectangle<int>(34,102,246,333).contains(g.getClipBounds()))
+            return drawMonitor(g);
+        drawBackdrop(g,look.language,lastHint);
         const bool valid = Processor::supportsRate(rate);
         icon(g,headphones,{column+4,27,20,20},valid ? purple : muted);
-        String status = rate == 0 ? tr(*this,u8"等待音频设备") : String(rate) + " Hz   /   "
-            + (valid ? String(Processor::latency) + " samples" : tr(*this,u8"原声直通"));
-        label(g,status,{column+34,15,242,44},15,rate && !valid ? solid(pink) : muted,true,Justification::centredLeft);
+        if (!rate)
+            label(g,tr(*this,u8"等待音频设备"),{column+33,15,158,44},15,muted,true,Justification::centredLeft);
+        else
+        {
+            label(g,String(rate)+" Hz",{column+33,13,158,25},16,ink,true,Justification::centredLeft);
+            const auto delay = String(Processor::latency)+" samples  "+String(u8"·")+"  "
+                             + String(1000.0 * Processor::latency/rate,2)+" ms";
+            label(g,valid ? delay : tr(*this,u8"原声直通"),{column+33,36,158,23},13.5f,
+                  valid ? muted : solid(pink),false,Justification::centredLeft);
+        }
     }
 
     Look look;
     Processor& processor;
     Spectrum spectrum;
     Meters meters;
+    DryPreview preview;
     Switch global;
     Control blend, volume;
     ComboBox languages;
@@ -519,6 +585,9 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     CompressionCard* fet = nullptr;
     SplitCard* split = nullptr;
     CorrectionCard* dropping = nullptr;
+    EffectBrowser browser;
+    Card* highlighted = nullptr;
+    int highlightTicks = 0;
     TooltipWindow tips { this, 750 };
 };
 

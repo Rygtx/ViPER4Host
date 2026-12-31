@@ -109,8 +109,15 @@ public:
             g.setGradientFill(ColourGradient(colour.withAlpha(0.40f),0,top,colour.withAlpha(0.04f),0,bottom,false));
             g.fillPath(fill);
         }
+        // Adjacent points are one logical pixel apart. A bevel avoids
+        // tessellating hundreds of circular joins on every refresh.
+        const PathStrokeType pen(1.8f,PathStrokeType::beveled,PathStrokeType::rounded);
         for (int ch=0; ch<2; ++ch)
-            if (!traces[ch].isEmpty()) line(g,traces[ch],channels[ch],1.8f);
+            if (!traces[ch].isEmpty())
+            {
+                g.setColour(channels[ch]);
+                g.strokePath(traces[ch],pen);
+            }
 
         if (cursor >= 0)
         {

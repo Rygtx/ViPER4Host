@@ -55,6 +55,17 @@ struct Action final : Button
 
 inline String titleOf(Key k) { return String::fromUTF8(defs[k].label); }
 
+inline String effectHelp(Key k)
+{
+    switch (k)
+    {
+        #define EFFECT_HELP(key,zh,en,ja) case key: return zh;
+        #include "EffectHelp.inc"
+        #undef EFFECT_HELP
+        default: return {};
+    }
+}
+
 inline Action::Painter smallButton(Component& owner, String title, Colour colour)
 {
     return [&owner,title,colour](Graphics& g, Box box, bool over, bool selected)
@@ -177,7 +188,7 @@ struct Control final : Component, private AsyncUpdater
         number.onEditorHide = [this]{ triggerAsyncUpdate(); };
         number.onTextChange = [this,&state]
         {
-            if (const auto value = parseValue(key,number.getText()); value && isEnabled())
+            if (const auto value = parseValue(key,number.getText(),InputRange::reject); value && isEnabled())
             {
                 const auto v = (float)slider.limitEdit(*value);
                 if (key==leftGain || key==rightGain)
@@ -274,10 +285,12 @@ struct Control final : Component, private AsyncUpdater
         slider.setTitle(name);
         const auto range = defs[key].format((float)slider.limitEdit(slider.getMinimum())) + " – "
                          + defs[key].format((float)slider.limitEdit(slider.getMaximum()));
-        slider.setTooltip(isEnabled() ? name + "   " + range + "   /   " + tr(*this,u8"双击复位")
-                                      : tr(*this,u8"固定频点"));
+        const auto help = isEnabled() ? name + "   " + range + "\n" + tr(*this,u8"双击复位")
+                                        + "   " + defs[key].format((float)slider.limitEdit(defs[key].initial))
+                                      : tr(*this,u8"固定频点");
+        slider.setTooltip(help);
         number.setTitle(name);
-        number.setTooltip(tr(*this,u8"上下拖动数值调节，点击输入"));
+        number.setTooltip(name + "   " + range + "\n" + tr(*this,u8"上下拖动数值调节，点击输入"));
         refresh();
     }
     void paint(Graphics& g) override
@@ -285,12 +298,12 @@ struct Control final : Component, private AsyncUpdater
         auto b = getLocalBounds().toFloat();
         auto name = displayName();
         const bool hot = number.isMouseOver() || number.hasKeyboardFocus(false);
-        if (isEnabled() && !number.isBeingEdited() && (hot || type == horizontal || type==compact))
+        if (isEnabled() && !number.isBeingEdited())
         {
             auto field = number.getBounds().toFloat().reduced(0.5f);
             if (type != horizontal && type != compact)
                 field = field.withSizeKeepingCentre(std::min(88.0f,field.getWidth()),field.getHeight());
-            g.setColour(wash(colour,hot ? 0.16f : 0.09f));
+            g.setColour(wash(colour,hot ? 0.17f : 0.075f));
             g.fillRoundedRectangle(field,6);
             if (hot)
             {
@@ -429,7 +442,7 @@ struct Card : Component
                 for (auto* item : controls)
                     if (item->key!=strength && item->key!=xLow)
                         item->setEmphasised(item->key!=xHigh && x.slider.getValue()>120,
-                            item->key==xHigh ? u8"X 高频在当前算法中相消" : u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
+                            item->key==xHigh ? u8"X 高频几乎不影响声音" : u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
                 repaint();
             };
             control(xLow).slider.onValueChange = update;
@@ -455,7 +468,8 @@ struct Card : Component
         if (toggle)
         {
             toggle->button.setTitle(tr(*this,titleOf(key)));
-            toggle->button.setTooltip(toggle->button.getTitle());
+            const auto help = tr(*this,effectHelp(key));
+            toggle->button.setTooltip(toggle->button.getTitle() + (help.isEmpty() ? String() : "\n" + help));
         }
         if (choices)
         {
@@ -524,7 +538,12 @@ struct Card : Component
     void paintSurface(Graphics& g, Box b) const
     {
         const bool active = !toggle || toggle->button.getToggleState();
-        plate(g,b,19,white,active ? wash(colour,0.43f) : rim);
+        plate(g,b,19,white,active ? wash(colour,0.62f) : rim);
+        if (active && toggle)
+        {
+            g.setColour(solid(colour));
+            g.fillRoundedRectangle(b.getX(),b.getY()+19,3.5f,21,1.75f);
+        }
         if (compactBass()) return;
         const Box badge(18,12,34,34);
         g.setColour(active ? solid(colour) : wash(colour));
@@ -548,7 +567,7 @@ struct Card : Component
         {
             const bool bassOnly = control(xLow).slider.getValue()<=120;
             const auto message = bassOnly ? tr(*this,u8"X 低频 ≤ 120 Hz 时仅低音强度生效")
-                                          : tr(*this,u8"X 高频在当前算法中相消");
+                                          : tr(*this,u8"X 高频几乎不影响声音");
             label(g,message,{288,11,359,36},13,muted,false,Justification::centredRight);
         }
         if (key == psyOn) label(g,tr(*this,u8"阶数"),{10,215,58,36},14,muted,true);

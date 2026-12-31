@@ -545,7 +545,7 @@ void selectView(Processor& fx,Component& panel,const EditorView& view)
                 check(child==other || !other->isVisible() || !child->getBounds().intersects(other->getBounds()),
                       "Overlapping card "+ui::titleOf(card->key));
         }
-        if (auto* tab = dynamic_cast<ui::Action*>(child))
+        if (auto* tab = dynamic_cast<ui::Action*>(child); tab && tab->row)
         {
             const bool top = tab->getComponentID().startsWith("tab");
             if (top) ++tabs; else ++sections;
