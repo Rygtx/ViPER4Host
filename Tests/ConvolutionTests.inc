@@ -171,6 +171,37 @@ void benchmark(Processor& fx)
         }
     };
     measure("Default");
+    setValue(fx.state,eqOn,1);
+    for (int bank : {0,3})
+    {
+        setValue(fx.state,eqBands,(float)bank);
+        measure("Graphic EQ "+String(graphicBanks[bank].size));
+    }
+    defaults(fx.state);
+    setValue(fx.state,dynamicEqOn,1);
+    setValue(fx.state,dynamicBands,9);
+    measure("Dynamic EQ 10 flat");
+    for (int i=0; i<10; ++i)
+    {
+        setValue(fx.state,dynamicKey(i,filterGain),i%2 ? 4.0f : -4.0f);
+        setValue(fx.state,dynamicKey(i,filterThreshold),-32);
+    }
+    measure("Dynamic EQ 10 active",48000);
+    defaults(fx.state);
+    setValue(fx.state,lufsOn,1);
+    measure("LUFS",5*48000); // Fill all 40 gated windows.
+    defaults(fx.state);
+    setValue(fx.state,ddcOn,1);
+    for (int count : {16,128})
+    {
+        TemporaryFile file(".vdc");
+        const auto row = "1,0.125,0,-0.125,0" + String::repeatedString(",1,0.125,0,-0.125,0",count-1);
+        check(file.getFile().replaceWithText("SR_44100:"+row+"\nSR_48000:"+row)
+              && fx.correction.load(ddcOn,file.getFile()),"Load benchmark DDC");
+        measure("DDC "+String(count));
+    }
+    fx.correction.clear(ddcOn);
+    defaults(fx.state);
     setValue(fx.state,vheOn,1);
     measure("VHE");
     setValue(fx.state,vheOn,0);

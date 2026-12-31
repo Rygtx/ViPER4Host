@@ -356,6 +356,112 @@ void gainAutomationTests(Processor& fx)
     std::cout << "Sample-accurate output ramp, live restore, pan and limiter passed" << std::endl;
 }
 
+void channelAutomationTests(Processor& fx)
+{
+    MidiBuffer midi;
+    for (int rate : {44100,48000,192000})
+    {
+        defaults(fx.state);
+        fx.prepareToPlay(rate,512);
+        const int ramp = int(0.015*rate);
+        const int turn = ramp/3;
+        const int off = turn+ramp+13;
+        const int length = off+ramp+Processor::latency+3;
+        AudioBuffer<float> audio(2,length);
+        for (int ch=0; ch<2; ++ch)
+            std::fill_n(audio.getWritePointer(ch),length,0.125f);
+        // Enable at hard right, reverse before reaching it, then disable.
+        // Changing the limiter midway must not restart an ongoing ramp.
+        setValue(fx.state,channelOn,1);
+        setValue(fx.state,pan,100);
+        setValue(fx.state,rightGain,-6);
+        const auto render = [&](int start,int end)
+        {
+            constexpr int chunks[] {1,37,512,9,63};
+            for (int i=0; start<end; ++i)
+            {
+                const int n = std::min(end-start,chunks[i%std::size(chunks)]);
+                AudioBuffer<float> view(audio.getArrayOfWritePointers(),2,start,n);
+                fx.processBlock(view,midi);
+                start += n;
+            }
+        };
+        render(0,turn);
+        setValue(fx.state,pan,-100);
+        setValue(fx.state,leftGain,3);
+        setValue(fx.state,output,-3);
+        render(turn,turn+57);
+        setValue(fx.state,ceiling,-3);
+        render(turn+57,off);
+        setValue(fx.state,channelOn,0);
+        render(off,length);
+        float error = 0;
+        for (int ch=0; ch<2; ++ch)
+        {
+            const float first = ch ? Decibels::decibelsToGain(-6.0f) : 0.0f;
+            const float second = ch ? 0.0f : 1.0f;
+            const float last = Decibels::decibelsToGain(-3.0f);
+            const auto interpolate = [ramp](float a,float b,int n)
+            {
+                return a+(b-a)*std::min(1.0f,n/(float)ramp);
+            };
+            const float pivot = interpolate(1,first,turn);
+            for (int i=0; i<length; ++i)
+            {
+                const int n = i-Processor::latency+1;
+                const float expected = n<=0 ? 0 : n<=turn ? interpolate(1,first,n)
+                                     : n<=off ? interpolate(pivot,second,n-turn)
+                                              : interpolate(second,last,n-off);
+                const float delta = std::abs(audio.getSample(ch,i)-0.125f*expected);
+                check(std::isfinite(delta),"Non-finite channel gain");
+                error = std::max(error,delta);
+            }
+        }
+        check(error<1.5e-5f,"Channel ramp error "+String(error,8)+" at "+String(rate)+" Hz");
+    }
+    // Cross both edges of host bypass with an impulse still in flight.
+    // The panned wet channel must be silent, the dry channel unattenuated.
+    defaults(fx.state);
+    setValue(fx.state,channelOn,1);
+    setValue(fx.state,pan,100);
+    fx.reset();
+    AudioBuffer<float> block(2,Processor::latency);
+    for (int i=0; i<3; ++i)
+    {
+        block.clear();
+        for (int ch=0; ch<2; ++ch) block.setSample(ch,13,0.125f*(i+1));
+        if (i==1) fx.processBlockBypassed(block,midi);
+        else fx.processBlock(block,midi);
+        check(block.getSample(0,13)==(i==1 ? 0.125f : 0.0f)
+              && block.getSample(1,13)==i*0.125f,"Delay mismatch across host bypass");
+    }
+
+    // Leave and re-enter the fully wet path, with both transitions ending
+    // inside a block. Only the delayed dry path carries the left channel.
+    fx.prepareToPlay(48000,256);
+    std::fill_n(block.getWritePointer(0),block.getNumSamples(),0.125f);
+    block.clear(1,0,block.getNumSamples());
+    fx.processBlock(block,midi);
+    for (int targetMix : {0,100})
+    {
+        setValue(fx.state,mix,(float)targetMix);
+        for (int n=0; n<1024; n+=block.getNumSamples())
+        {
+            std::fill_n(block.getWritePointer(0),block.getNumSamples(),0.125f);
+            block.clear(1,0,block.getNumSamples());
+            fx.processBlock(block,midi);
+            for (int i=0; i<block.getNumSamples(); ++i)
+            {
+                const float t = std::min(1.0f,(n+i+1)/720.0f);
+                const float expected = targetMix ? 1.0f-t : t;
+                check(std::abs(block.getSample(0,i)-0.125f*expected)<2.0e-6f,"Mix transition");
+            }
+        }
+    }
+    defaults(fx.state);
+    std::cout << "Channel gain, pan reversal and module switch ramps passed" << std::endl;
+}
+
 Component* find(Component& parent, const String& id)
 {
     if (parent.getComponentID() == id) return &parent;
@@ -970,6 +1076,7 @@ try
     audioTests(processor);
     limiterTests();
     gainAutomationTests(processor);
+    channelAutomationTests(processor);
     bassDefaultTests(processor);
     levelDefaultTests(processor);
     bankAudioTests(processor);

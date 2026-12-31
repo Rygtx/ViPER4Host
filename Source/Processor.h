@@ -51,6 +51,7 @@ public:
 private:
     static constexpr int block = 256;
     void render(juce::AudioBuffer<float>&, bool);
+    void updateOutput(bool snap);
     void configure(const Values&);
     void parameterChanged(const juce::String&, float) override;
     std::array<std::atomic<float>*, numKeys> raw {};
@@ -61,9 +62,7 @@ private:
     std::vector<float> frames;
     std::array<std::array<float, latency>, 2> dry {};
     int writeIndex = 0;
-    juce::SmoothedValue<float> wetMix;
-    juce::SmoothedValue<float> trim;
-    float leftScale = 1, rightScale = 1;
+    juce::SmoothedValue<float> wetMix, leftTrim, rightTrim;
     std::array<SoftwareLimiter, 2> limiters;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };

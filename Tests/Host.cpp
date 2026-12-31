@@ -81,6 +81,30 @@ try
     juce::MemoryBlock state;
     fx.getStateInformation(state);
     check(state.getSize() > 0, "No state");
+    // Exercise real wrapper automation and the transition back to a saved
+    // mix. The dry input is constant, so any jump in the wet gain is visible.
+    for (auto* p : fx.getParameters())
+        if (p->getName(64)=="Channel Balance" || p->getName(64)=="Balance")
+            p->setValueNotifyingHost(1.0f);
+    for (const bool restore : {false,true})
+    {
+        if (restore) fx.setStateInformation(state.getData(),(int)state.getSize());
+        for (int block=0; block<2; ++block)
+        {
+            for (int ch=0; ch<2; ++ch)
+                std::fill_n(buf.getWritePointer(ch),512,0.125f);
+            fx.processBlock(buf,midi);
+            for (int j=0; j<512; ++j)
+            {
+                const int t = block*512+j-fx.getLatencySamples();
+                if (t<0) continue;
+                const float amount = std::min(1.0f,(t+1)/720.0f);
+                const float left = 0.125f*(restore ? amount : 1.0f-amount);
+                check(std::abs(buf.getSample(0,j)-left)<5.0e-6f
+                      && buf.getSample(1,j)==0.125f,"Unexpected balance automation or recall ramp");
+            }
+        }
+    }
     bass->setValueNotifyingHost(1.0f);
     for (int i = 0; i < 14; ++i)
     {

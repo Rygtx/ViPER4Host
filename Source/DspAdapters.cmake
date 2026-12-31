@@ -11,6 +11,20 @@ function(replace_dsp_range first after replacement)
     set(contents "${head}${replacement}${tail}" PARENT_SCOPE)
 endfunction()
 
+# Capture the pinned code after existing behavior fixes but before changing
+# the hot loops. Give each reference class a separate name at compile time.
+function(add_filter_reference)
+    if(NOT VIPER4HOST_TESTS)
+        return()
+    endif()
+    get_filename_component(effect "${rel}" NAME)
+    set(ref "${CMAKE_CURRENT_BINARY_DIR}/dsp/reference/${file}")
+    file(CONFIGURE OUTPUT "${ref}" CONTENT "#include \"DspPlatform.h\"\n${contents}" @ONLY)
+    target_sources(ViPER4HostReference PRIVATE "${ref}")
+    target_include_directories(ViPER4HostReference PRIVATE Source "${dir}")
+    target_compile_definitions(ViPER4HostReference PRIVATE "${effect}=Reference${effect}")
+endfunction()
+
 function(adapt_dsp rel)
     set(src "viper/${rel}.cpp")
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/extern/ViPERDSP/${src}")
@@ -24,11 +38,48 @@ function(adapt_dsp rel)
         # SetSpeed only assigns out-of-range values upstream.
         string(REPLACE "if (value < 0) speed_ = 0;" "speed_ = value < 0 ? 0 : value;"
                contents "${contents}")
+        add_filter_reference()
+        # Re-evaluate the gated mean on block entry and at window boundaries.
+        # Keep the gain envelope running at the original sample rate.
+        string(REPLACE "    const double gate_threshold ="
+            "    double measured_lufs = -70.0;\n    const double gate_threshold =" contents "${contents}")
+        replace_dsp_range("        double measured_lufs =" "            double sum ="
+            "        if (window_count_ > 0 && (i == 0 || sample_counter_ == 0)) {\n")
+        string(REPLACE "pow(10.0, smoothed_gain_db_ / 20.0)"
+            "std::exp(smoothed_gain_db_ * (std::numbers::ln10 / 20.0))" contents "${contents}")
+        string(PREPEND contents "#include <numbers>\n")
     elseif(rel STREQUAL "effects/DynamicEQ")
         # A 0.1 dB target at partial envelope engagement never exceeds the
         # old 0.1 dB refresh threshold. Resolve tenths of a control step.
         string(REPLACE "kGainChangeThreshold = 0.1f;" "kGainChangeThreshold = 0.01f;"
                contents "${contents}")
+        add_filter_reference()
+        # Test power against the two ends of the response before computing dB.
+        # Keep updating both detectors and filters even for a zero-gain band.
+        string(REPLACE "        const float threshold = params_[b].threshold_db;" [=[
+        const float threshold = params_[b].threshold_db;
+        const double onset = target_gain == 0 ? 0 : std::pow(10.0, threshold / 10.0);
+        const double full = onset * std::pow(10.0, kOvershootRangeDb / 10.0);]=]
+            contents "${contents}")
+        replace_dsp_range("            double rms_linear =" "            const double gain_coeff =" [=[
+            const double power = std::max(env_l, env_r);
+            double desired_gain_db = 0.0;
+            if (target_gain != 0 && power > onset) {
+                if (power >= full) {
+                    desired_gain_db = target_gain;
+                } else {
+                    const double overshoot = 10.0 * log10(power) - threshold;
+                    desired_gain_db = target_gain * (overshoot / kOvershootRangeDb);
+                }
+            }
+
+]=])
+    elseif(rel STREQUAL "effects/IIRFilter" OR rel STREQUAL "effects/ViPERDDC")
+        add_filter_reference()
+        # Keep ViPER's coefficients, setters and resets. The stereo processing
+        # loops are compiled from FilterProcessing.cpp.
+        get_filename_component(effect "${rel}" NAME)
+        replace_dsp_range("void ${effect}::Process(" "void ${effect}::Reset()" "")
     elseif(rel STREQUAL "ViPER")
         # Processor applies the master gain per sample, then uses ViPER's
         # SoftwareLimiter itself. Keep exactly one lookahead delay in the path.
@@ -130,6 +181,9 @@ function(adapt_dsp rel)
 endfunction()
 
 adapt_dsp(ViPER)
+adapt_dsp(effects/IIRFilter)
+adapt_dsp(effects/ViPERDDC)
+target_sources(ViPERDSP PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/FilterProcessing.cpp")
 adapt_dsp(effects/DynamicEQ)
 adapt_dsp(effects/LUFSTargeting)
 adapt_dsp(effects/SoftwareLimiter)
