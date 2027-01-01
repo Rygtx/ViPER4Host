@@ -1,6 +1,7 @@
 #include "Processor.h"
 #include "EffectBrowser.h"
 #include "Listening.h"
+#include "OutputCard.h"
 #include "CompressionCards.h"
 #include "CorrectionCard.h"
 #include "PadCard.h"
@@ -287,20 +288,20 @@ void audioTests(Processor& fx)
 void limiterTests()
 {
     // Independent reference: rescan the entire lookahead for every output.
-    // ViPER uses a fixed 44.1 kHz release coefficient at all host rates.
-    SoftwareLimiter limiter;
-    const float release = 1.0f-std::exp(-1.0f/(0.080f*44100.0f));
+    OutputLimiter limiter;
     Random rng(756);
     float error = 0;
-    for (int count : {777,16384})
+    for (int rate : {44100,48000,88200,96000,176400,192000})
     {
-        limiter.Reset();
+        const int count = rate / 3;
+        const float release = 1.0f-std::exp(-1.0f/(0.080f*rate));
+        limiter.prepare(rate);
         std::array<float,Processor::latency> window {};
         float envelope = 1;
         for (int i=0; i<count; ++i)
         {
             const float gate = (i/199)%2 ? 1.0f : 0.375f;
-            limiter.SetGate(gate);
+            limiter.setCeiling(gate);
             float x = (rng.nextFloat()-0.5f)*((i/1024)%2 ? 0.2f : 3.0f);
             if (i%2048==255 || i%2048==256) x = -4.0f;
             if (i%2048==0) x = std::numeric_limits<float>::infinity();
@@ -309,12 +310,23 @@ void limiterTests()
             envelope = std::min(peak>gate ? gate/peak : 1.0f,envelope+release*(1-envelope));
             const float expected = window[i%window.size()]*envelope;
             window[i%window.size()] = std::isfinite(x) ? x : 0;
-            const float actual = limiter.Process(x);
+            const float actual = limiter.process(x);
             check(std::isfinite(actual) && std::abs(actual)<=gate+1.0e-6f,"Limiter exceeded ceiling");
             error = std::max(error,std::abs(expected-actual));
         }
     }
     check(error<1.0e-6f,"Limiter differs from sliding peak reference");
+    for (int rate : {44100,48000,96000,192000})
+    {
+        limiter.prepare(rate);
+        limiter.setCeiling(1.0f);
+        limiter.process(4.0f);
+        for (int i=0; i<Processor::latency; ++i) limiter.process(0.25f);
+        check(limiter.takeReduction()==0.75f && limiter.takeReduction()==0,"Reduction peak drain");
+        float level = 0;
+        for (int i=0; i<rate*80/1000; ++i) level = limiter.process(0.25f);
+        check(std::abs(level/0.25f-(1.0f-0.75f/std::exp(1.0f)))<0.0004f,"Release time at "+String(rate));
+    }
     std::cout << "Limiter vs full-window scan, max error " << error << std::endl;
 }
 
@@ -554,11 +566,13 @@ void bindingTests(Processor& fx, Component& editor)
         if (d.kind == Definition::toggle)
         {
             ++toggles;
-            auto* button = dynamic_cast<Button*>(widget);
+            auto* button = dynamic_cast<ui::Action*>(widget);
             check(button && button->getClickingTogglesState(),"Missing switch " + id);
             button->setToggleState(false,sendNotificationSync);
             button->setToggleState(true,sendNotificationSync);
             check(matches(1),"Switch write " + id);
+            check(button->keyPressed(KeyPress(KeyPress::homeKey)) && matches(d.initial),"Switch reset " + id);
+            button->setToggleState(true,sendNotificationSync);
             param.setValueNotifyingHost(0);
             check(!button->getToggleState(),"Switch automation " + id);
         }
@@ -570,12 +584,14 @@ void bindingTests(Processor& fx, Component& editor)
             for (int index=0; index<count; ++index)
             {
                 const auto part = id + (k == psyOrder && index == 0 ? String() : String(index));
-                auto* item = dynamic_cast<Button*>(find(editor,part));
+                auto* item = dynamic_cast<ui::Action*>(find(editor,part));
                 check(item && item->onClick && !item->getBounds().isEmpty(),"Missing option " + part);
                 item->onClick();
                 check(matches((float)index+d.min) && item->getToggleState(),"Select " + part);
                 param.setValueNotifyingHost(index == 0 ? 1.0f : 0.0f);
                 check(!item->getToggleState(),"Choice automation " + part);
+                check(item->keyPressed(KeyPress(KeyPress::homeKey)) && matches(d.initial),
+                      "Reset choice with Home " + part);
             }
         }
         else if (graphicGain(k))
@@ -848,7 +864,8 @@ void spectrumTests(Processor& fx)
         fx.prepareToPlay(hz,512);
         const bool dry = hz==44100 || hz==32000;
         const bool mono = hz==88200;
-        for (int pos=0; pos<hz/5+512;)
+        // Fill even the 8192-sample window at the 32 kHz dry-only rate.
+        for (int pos=0; pos<std::max(8192,hz/5)+512;)
         {
             const int count = pos%2==0 ? 503 : 257;
             AudioBuffer<float> buf(mono ? 1 : 2,count);
@@ -870,8 +887,7 @@ void spectrumTests(Processor& fx)
             const float expectedDb = Decibels::gainToDecibels(bass ? 0.25f : 0.125f) - (dry ? 0 : 6);
             const auto info = String(hz)+" Hz, ch "+String(ch)+": "+String(frequency)+" Hz, "+String(db)+" dBFS";
             check(std::abs(frequency/(bass ? 70.3125f : 6000.0f)-1)<0.05f,"Spectrum frequency "+info);
-            // The tones are exactly on FFT bins at multiples of 48 kHz.
-            check(std::abs(db-expectedDb)<(hz%48000==0 ? 0.1f : 1.6f),"Spectrum gain "+info);
+            check(std::abs(db-expectedDb)<0.1f,"Spectrum gain "+info);
         }
         if (!mono) check(plot->levelAt(1,roundToInt(Spectrum::columnFor(70)))<-70,"Spectrum crosstalk");
         if (hz==48000)
@@ -971,6 +987,7 @@ void previewAudio(Processor& fx)
 #include "ParameterCoverage.inc"
 #include "PresetTests.inc"
 #include "InteractionTests.inc"
+#include "MonitorTests.inc"
 #include "ListeningTests.inc"
 
 // Measure the editor work caused by a live analyser and meter refresh.
@@ -1189,6 +1206,7 @@ try
     convolutionTests(processor);
     tapTests();
     spectrumTests(processor);
+    spectrumAccuracyTests();
     listeningTests(argc > 1 && juce::String(argv[1]) == "--screenshots",false);
     editorTests(processor,argc > 1 && juce::String(argv[1]) == "--screenshots");
     processor.releaseResources();

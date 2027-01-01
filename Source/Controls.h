@@ -23,6 +23,11 @@ struct Action final : Button
     }
     bool keyPressed(const KeyPress& k) override
     {
+        if (reset && k==KeyPress::homeKey && !k.getModifiers().isAnyModifierKeyDown())
+        {
+            reset();
+            return true;
+        }
         if (row && !k.getModifiers().isAnyModifierKeyDown()
             && (k==KeyPress::leftKey || k==KeyPress::rightKey))
         {
@@ -50,6 +55,7 @@ struct Action final : Button
         }
     }
     Painter draw;
+    std::function<void()> reset;
     OwnedArray<Action>* row = nullptr;
 };
 
@@ -112,6 +118,7 @@ struct Switch final : Component
         button.setClickingTogglesState(true);
         button.setComponentID(defs[k].id);
         button.setTooltip(defs[k].name);
+        button.reset = [&state,k]{ setValue(state,k,defs[k].initial); };
         addAndMakeVisible(button);
         attachment = std::make_unique<State::ButtonAttachment>(state, defs[k].id, button);
     }
@@ -260,6 +267,8 @@ struct Control final : Component, private AsyncUpdater
     }
     String displayName() const
     {
+        if (key==ceiling) return tr(*this,"param.ceiling");
+        if (key==clarityGain) return tr(*this,"param.amount");
         if (dynamicField(key,filterQ) && slider.getMaximum() < defs[key].max) return tr(*this,"param.slope");
         const auto title = tr(*this,titleOf(key));
         return axis.isEmpty() ? title : axis+"  "+title;
@@ -327,7 +336,8 @@ struct Control final : Component, private AsyncUpdater
 struct Choices final : Component
 {
     Choices(State& state, Key key, Colour accent, bool large)
-        : colour(accent), tall(large), compactBass(key==bassMode || key==monoMode),
+        : defaultIndex(roundToInt(defs[key].initial-defs[key].min)),
+          colour(accent), tall(large), compactBass(key==bassMode || key==monoMode),
           attachment(*state.getParameter(defs[key].id), [this,key](float v)
           {
               const int selected = roundToInt(v) - (key == psyOrder ? 2 : 0);
@@ -375,10 +385,25 @@ struct Choices final : Component
             }));
             button->setToggleable(true);
             button->onClick = [this,i,offset]{ attachment.setValueAsCompleteGesture((float)(i+offset)); };
+            button->reset = [this,key]
+            {
+                attachment.setValueAsCompleteGesture(defs[key].initial);
+                auto* selected = items[defaultIndex];
+                if (selected->isShowing()) selected->grabKeyboardFocus();
+            };
             button->setComponentID(String(defs[key].id) + (key == psyOrder && i == 0 ? String() : String(i)));
             addAndMakeVisible(button);
         }
         attachment.sendInitialUpdate();
+    }
+    void translateControls()
+    {
+        const String hint = tr(*this,"hint.optionReset")+"  "+tr(*this,items[defaultIndex]->getName());
+        for (auto* item : items)
+        {
+            item->setTitle(tr(*this,item->getName()));
+            item->setTooltip(hint);
+        }
     }
     float textSize() const { return compactBass ? 13.0f : 14.5f; }
     void resized() override
@@ -403,6 +428,7 @@ struct Choices final : Component
         g.setColour(wash(colour,0.09f));
         g.fillRoundedRectangle(getLocalBounds().toFloat(), tall ? 17.0f : 13.0f);
     }
+    const int defaultIndex;
     Colour colour;
     bool tall;
     const bool compactBass;
@@ -467,8 +493,7 @@ struct Card : Component
         }
         if (choices)
         {
-            for (auto* item : choices->items)
-                item->setTitle(tr(*this,item->getName()));
+            choices->translateControls();
             if (choices->compactBass) choices->resized();
         }
         if (ramp)
@@ -489,6 +514,9 @@ struct Card : Component
         finishEdit();
     }
     virtual void finishEdit() {}
+    // A switched-on card may still pass audio through. Share the reason
+    // between the overview, the card and context-sensitive help.
+    virtual String inactiveReason() const { return {}; }
     float titleSize() const { return compactBass() ? 16.5f : 18.5f; }
     int titleLeft() const { return compactBass() ? 15 : 62; }
     int titleRight() const
@@ -555,12 +583,6 @@ struct Card : Component
             label(g,tr(*this,"hint.xLowLimit"),{288,11,359,36},13,muted,false,Justification::centredRight);
         if (key == psyOn) label(g,tr(*this,"param.order"),{10,215,58,36},14,muted,true);
         if (key == vheOn) label(g,tr(*this,"param.surroundLevel"),{16,56,b.getWidth()-32,28},15,muted,true);
-        if (key == ceiling)
-        {
-            g.setColour(wash(colour));
-            g.fillRoundedRectangle(b.getRight()-102,16,84,25,12);
-            label(g,tr(*this,"master.alwaysOn"),{b.getRight()-102,16,84,25},14,accentText(colour),true);
-        }
         if (key == speakerOn)
             label(g,tr(*this,caption),{62,43,b.getWidth()-85,32},14,muted,false,Justification::centredLeft);
         else if (caption.isNotEmpty())

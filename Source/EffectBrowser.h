@@ -7,7 +7,7 @@ namespace viperhost::ui
 // are no duplicate attachments and visiting a module cannot change its sound.
 struct EffectBrowser final : Component
 {
-    enum class Status { off, on, missing, wrongRate, fixed };
+    enum class Status { off, on, waiting, fixed };
     struct Entry
     {
         Card& card;
@@ -45,25 +45,9 @@ struct EffectBrowser final : Component
         {
             jump.setComponentID("jump-"+String(defs[card.key].id));
         }
-        bool blocked() const { return status==Status::missing || status==Status::wrongRate; }
-        Status read() const
-        {
-            if (!card.toggle) return Status::fixed;
-            if (!card.toggle->button.getToggleState()) return Status::off;
-            if (!card.isEnabled()) return Status::wrongRate;
-            if (auto* file = dynamic_cast<CorrectionCard*>(&card))
-            {
-                if (file->data.name.isEmpty()) return Status::missing;
-                if (file->mismatch()) return Status::wrongRate;
-            }
-            return Status::on;
-        }
-        String hint() const
-        {
-            if (status==Status::missing) return "file.missing";
-            if (status==Status::wrongRate) return "file.rateMismatch";
-            return effectHelp(card.key);
-        }
+        String reason;
+        bool blocked() const { return status==Status::waiting; }
+        String hint() const { return blocked() ? reason : effectHelp(card.key); }
         void translateControl()
         {
             jump.setTitle(tr(jump,titleOf(card.key)));
@@ -141,10 +125,16 @@ struct EffectBrowser final : Component
         int total = 0, warnings = 0;
         for (auto* e : entries)
         {
-            const auto state = e->read();
-            if (translateAll || state != e->status)
+            auto& card = e->card;
+            const bool enabled = card.toggle && card.toggle->button.getToggleState();
+            const String reason = !enabled ? String() : !card.isEnabled() ? String("file.rateMismatch")
+                                                                         : card.inactiveReason();
+            const auto state = !card.toggle ? Status::fixed : !enabled ? Status::off
+                             : reason.isNotEmpty() ? Status::waiting : Status::on;
+            if (translateAll || state != e->status || reason != e->reason)
             {
                 e->status = state;
+                e->reason = reason;
                 e->translateControl();
                 e->jump.repaint();
             }

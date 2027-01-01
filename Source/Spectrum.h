@@ -1,6 +1,6 @@
 #pragma once
 #include "SpectrumTap.h"
-#include "Style.h"
+#include "Controls.h"
 #include <viper/utils/pffft.h>
 
 namespace viperhost::ui
@@ -13,6 +13,29 @@ public:
         setComponentID("outputSpectrum");
         setWantsKeyboardFocus(true);
         for (auto& channel : levels) channel.fill(floorDb);
+        reference.setComponentID("spectrumReference");
+        reference.setBounds(136,0,102,30);
+        reference.setEnabled(false);
+        reference.onClick = [this]
+        {
+            if (!reference.isEnabled()) return;
+            comparing = !comparing;
+            if (comparing)
+            {
+                baseline = levels;
+                for (int ch=0; ch<2; ++ch)
+                {
+                    Path trace;
+                    trace.startNewSubPath(left,yFor(baseline[ch][0]));
+                    for (int i=1; i<=width; ++i) trace.lineTo(left+i,yFor(baseline[ch][i]));
+                    const float dash[] {3,3};
+                    PathStrokeType(1.25f,PathStrokeType::beveled).createDashedStroke(dashes[ch],trace,dash,2);
+                }
+            }
+            updateReference();
+            repaint();
+        };
+        addAndMakeVisible(reference);
         tap.setEnabled(true);
     }
 
@@ -25,11 +48,36 @@ public:
     float levelAt(int ch, int column) const { return levels[ch][column]; }
     int selectedColumn() const { return cursor; }
 
+    bool hasReference() const { return comparing; }
+    String referenceHint() const
+    {
+        return comparing ? "spectrum.clearHint" : reference.isEnabled() ? "spectrum.captureHint" : "spectrum.empty";
+    }
+    void translateControl()
+    {
+        setTitle(tr(*this,"spectrum.title"));
+        setTooltip(tr(*this,"spectrum.pinHint"));
+        reference.setTitle(tr(*this,comparing ? "spectrum.clear" : "spectrum.capture"));
+        reference.setTooltip(tr(*this,referenceHint()));
+        reference.repaint();
+    }
+    std::optional<float> difference(int channel,int column) const
+    {
+        const float live = levelAt(channel,column), prior = baseline[channel][column];
+        if (!comparing || live<=floorDb || prior<=floorDb) return {};
+        return live-prior;
+    }
+
     // Called from the editor timer. All windowing, FFT work and decay live here.
     void update(int sampleRate)
     {
         bool dirty = sampleRate != rate;
-        if (dirty) configure(sampleRate);
+        if (dirty)
+        {
+            configure(sampleRate);
+            comparing = false;
+            updateReference();
+        }
         bool cleared = false;
         const bool fresh = tap.readLatest(samples,cleared);
         if (cleared || dirty)
@@ -60,21 +108,51 @@ public:
                 last = next;
             }
         }
-        if (dirty) repaint();
+        if (dirty)
+        {
+            if (!comparing && reference.isEnabled()!=hasSignal()) updateReference();
+            repaint();
+        }
     }
 
     void paint(juce::Graphics& g) override
     {
         using namespace style;
-        label(g,tr(*this,"spectrum.title"),{3,0,151,30},17,white,true,Justification::centredLeft);
-        label(g,pinned ? tr(*this,"spectrum.pinned") : "Hz  /  dBFS",{154,0,81,30},13,pinned ? channels[0] : monitorText,true,Justification::centredRight);
-        g.setColour(Colour(0x5019142b));
-        g.fillRoundedRectangle(0,37,238,164,12);
+        const auto title = comparing && cursor>=0 ? tr(*this,"spectrum.delta")
+                         : cursor>=0 ? (pinned ? tr(*this,"spectrum.pinned")+"  ·  dBFS" : String("Hz  /  dBFS"))
+                         : getTitle();
+        label(g,title,{3,0,131,30},16.5f,pinned ? channels[0] : white,true,Justification::centredLeft);
+        drawGrid(g);
+        drawTraces(g);
+    }
+
+private:
+    bool hasSignal() const
+    {
+        for (const auto& trace : levels)
+            if (*std::max_element(trace.begin(),trace.end())>floorDb) return true;
+        return false;
+    }
+    void updateReference()
+    {
+        reference.setEnabled(comparing || hasSignal());
+        reference.setToggleState(comparing,juce::dontSendNotification);
+        translateControl();
+    }
+    void drawGrid(juce::Graphics& g)
+    {
+        renderGrid(g);
         if (hasKeyboardFocus(false))
         {
-            g.setColour(channels[1]);
+            g.setColour(style::channels[1]);
             g.drawRoundedRectangle(1,38,236,162,12,1.2f);
         }
+    }
+    void renderGrid(juce::Graphics& g) const
+    {
+        using namespace style;
+        g.setColour(Colour(0x5019142b));
+        g.fillRoundedRectangle(0,37,238,164,12);
         for (int db : {0,-20,-40,-60,-80})
         {
             const float y = yFor((float)db);
@@ -82,7 +160,7 @@ public:
             g.setColour(white.withAlpha(0.15f));
             g.drawLine(left,y,left+width,y);
         }
-        for (int hz : {20,100,500,2000,8000,20000})
+        for (int hz : {20,100,500,2000,6000,20000})
         {
             const float x = left+columnFor((float)hz);
             g.setColour(white.withAlpha(0.10f));
@@ -90,6 +168,10 @@ public:
             label(g,hz<1000 ? String(hz) : String(hz/1000)+"k",{x-15,bottom+3,30,19},13.5f,monitorText);
         }
 
+    }
+    void drawTraces(juce::Graphics& g) const
+    {
+        using namespace style;
         // Draw both fills under both traces. A louder channel must not tint
         // the other channel's line or cover its cursor marker.
         Path traces[2];
@@ -109,6 +191,13 @@ public:
             g.setGradientFill(ColourGradient(colour.withAlpha(0.40f),0,top,colour.withAlpha(0.04f),0,bottom,false));
             g.fillPath(fill);
         }
+        if (comparing)
+            for (int ch=0; ch<2; ++ch)
+            {
+                if (*std::max_element(baseline[ch].begin(),baseline[ch].end())<=floorDb) continue;
+                g.setColour(channels[ch].interpolatedWith(white,0.35f).withAlpha(0.82f));
+                g.fillPath(dashes[ch]);
+            }
         // Adjacent points are one logical pixel apart. A bevel avoids
         // tessellating hundreds of circular joins on every refresh.
         const PathStrokeType pen(1.8f,PathStrokeType::beveled,PathStrokeType::rounded);
@@ -123,11 +212,12 @@ public:
         {
             g.setColour(white.withAlpha(0.6f));
             g.drawLine(left+cursor,top,left+cursor,bottom);
+            if (pinned) g.fillEllipse(left+cursor-3,top-3,6,6);
             const float hz = frequency((float)cursor);
             label(g,hz<1000 ? String(roundToInt(hz))+" Hz" : String(hz/1000,2)+" kHz",
                   {156,204,79,27},14,white,true,Justification::centredRight);
         }
-        else label(g,tr(*this,"spectrum.hoverHint"),{98,204,137,27},13.5f,monitorText,false,Justification::centredRight);
+        else label(g,comparing ? tr(*this,"spectrum.reference") : String("Hz  /  dBFS"),{86,204,149,27},13.5f,monitorText,false,Justification::centredRight);
 
         for (int ch=0; ch<2; ++ch)
         {
@@ -139,7 +229,14 @@ public:
             if (cursor>=0)
             {
                 const float db = levels[ch][cursor];
-                label(g,db<=floorDb ? String(u8"≤−80") : String(db,1),
+                auto text = db<=floorDb ? String(u8"≤−80") : String(db,1);
+                if (comparing)
+                {
+                    const auto delta = difference(ch,cursor);
+                    text = delta ? (*delta>=0.05f ? "+" : "")+String(std::abs(*delta)<0.05f ? 0.0f : *delta,1)
+                                 : String(u8"—");
+                }
+                label(g,text,
                       {x+26,204,46,27},13.5f,white,true,Justification::centredLeft);
                 if (db>floorDb)
                 {
@@ -153,6 +250,7 @@ public:
         }
     }
 
+public:
     int columnAt(const juce::MouseEvent& e) const
     {
         return e.position.y>=top && e.position.y<=bottom
@@ -237,13 +335,33 @@ private:
         pffft_transform_ordered(fft.get(),signal.data(),signal.data(),scratch.data(),PFFFT_FORWARD);
         // The first complex pair contains DC and Nyquist. Neither is a normal bin.
         signal[0] = 0;
-        const int last = std::min(size/2-1,(int)bins.back()+1);
+        const int last = std::min(size/2-1,(int)bins.back()+2);
         for (int i=1; i<=last; ++i)
         {
             const float re = signal[2*i], im = signal[2*i+1];
             signal[i] = std::sqrt(re*re+im*im);
         }
         signal[size/2] = 0;
+
+        // A periodic Hann window attenuates a half-bin sinusoid by 1.42 dB.
+        // Estimate fractional position from the two adjacent magnitudes.
+        // Project each interpolated peak onto the log axis without shifting
+        // or boosting the surrounding broadband noise floor.
+        refined.fill(0);
+        int column = 0;
+        for (int k=std::max(2,(int)bins.front()); k<last; ++k)
+        {
+            const float a=signal[k-1], b=signal[k], c=signal[k+1];
+            if (b<0.00008f || b<a || b<=c) continue;
+            const float offset = 2*(c-a)/(a+2*b+c);
+            const float bin = k+offset;
+            if (!std::isfinite(bin) || bin<bins.front()-0.01f || bin>bins.back()+0.01f) continue;
+            while (column<width && bin>0.5f*(bins[column]+bins[column+1])) ++column;
+            // Taylor expansion of pi*x*(1-x*x)/sin(pi*x), |x| <= 0.5.
+            const float x = offset*offset;
+            const float correction = 1+x*(0.644934f+x*(0.249132f+x*0.077938f));
+            refined[column] = std::max(refined[column],b*correction);
+        }
     }
 
     float bandLevel(int i) const
@@ -253,7 +371,7 @@ private:
         // Interpolate between sparse bass bins. Keep narrow treble peaks even
         // where a single pixel covers dozens of FFT bins.
         const int k = (int)centre;
-        float peak = std::lerp(signal[k],signal[k+1],centre-k);
+        float peak = std::max(refined[i],std::lerp(signal[k],signal[k+1],centre-k));
         const int first = (int)std::ceil(i==0 ? centre : 0.5f*(bins[i-1]+centre));
         const int last = std::min(size/2-1,(int)(i==width ? centre : 0.5f*(centre+bins[i+1])));
         for (int j=first; j<=last; ++j) peak = std::max(peak,signal[j]);
@@ -261,10 +379,24 @@ private:
     }
 
     SpectrumTap& tap;
+    Action reference { "spectrum.capture",[this](Graphics& g,Box b,bool over,bool active)
+    {
+        const auto tint = active ? channels[1] : white;
+        g.setColour(tint.withAlpha(over ? 0.24f : 0.12f));
+        g.fillRoundedRectangle(b.reduced(1),9);
+        const auto col = !reference.isEnabled() ? monitorText : active ? channels[1] : white;
+        g.setColour(col);
+        g.drawEllipse(9,10,10,10,1.5f);
+        if (active) g.fillEllipse(12,13,4,4);
+        label(g,reference.getTitle(),b.withTrimmedLeft(20).withTrimmedRight(3),13.5f,col,true);
+    }};
+    bool comparing = false;
+    std::array<std::array<float,width+1>,2> baseline {};
+    juce::Path dashes[2];
     std::unique_ptr<PFFFT_Setup,decltype(&pffft_destroy_setup)> fft { nullptr,pffft_destroy_setup };
     juce::AudioBuffer<float> samples { 2,8192 };
     alignas(16) std::array<float,SpectrumTap::maxWindow> window, signal, scratch;
-    std::array<float,width+1> bins;
+    std::array<float,width+1> bins, refined;
     std::array<std::array<float,width+1>,2> levels;
     int rate = 0, size = 8192, cursor = -1, idle = 0, dragOrigin = -1;
 };

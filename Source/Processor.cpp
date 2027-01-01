@@ -118,6 +118,7 @@ void Processor::prepareToPlay(double sampleRate, int)
     correction.prepare(hz);
     if (supportsRate(hz))
     {
+        for (auto& limiter : limiters) limiter.prepare(sampleRate);
         engine = std::make_unique<ViPER>();
         engine->SetSamplingRate((uint32_t) hz);
         engine->ResetAllEffects();
@@ -136,6 +137,8 @@ void Processor::releaseResources()
     correction.prepare(0);
     spectrum.reset();
     currentRate.store(0);
+    hostBypassed.store(false);
+    for (auto& r : reductions) r.store(0);
     for (auto& p : peaks) p.store(0);
 }
 
@@ -149,7 +152,9 @@ void Processor::reset()
     dry = {};
     writeIndex = 0;
     for (auto& p : peaks) p.store(0);
-    for (auto& limiter : limiters) limiter.Reset();
+    hostBypassed.store(false);
+    for (auto& r : reductions) r.store(0);
+    for (auto& limiter : limiters) limiter.reset();
     updateOutput(true);
     if (engine)
     {
@@ -192,7 +197,7 @@ void Processor::updateOutput(bool snap)
     set(leftTrim,enabled ? level*gain(v[leftGain])*(1.0f-std::max(balance,0.0f)) : level);
     set(rightTrim,enabled ? level*gain(v[rightGain])*(1.0f+std::min(balance,0.0f)) : level);
     const float gate = gain(v[ceiling]);
-    for (auto& limiter : limiters) limiter.SetGate(gate);
+    for (auto& limiter : limiters) limiter.setCeiling(gate);
 }
 
 void Processor::configure(const Values& v)
@@ -301,6 +306,7 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
     // Compare through the same delay and 15 ms fade, without reconfiguring
     // the DSP or overwriting mix/bypass automation received during the hold.
     updateMix(false);
+    hostBypassed.store(hostBypass,std::memory_order_relaxed);
     float peak[2] {};
     auto* l = buffer.getWritePointer(0);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
@@ -321,8 +327,8 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
             // The wet gains precede the two independent lookahead limiters.
             for (int i = 0; i < n; ++i)
             {
-                frames[2*i] = limiters[0].Process(frames[2*i]*leftTrim.getNextValue());
-                frames[2*i+1] = limiters[1].Process(frames[2*i+1]*rightTrim.getNextValue());
+                frames[2*i] = limiters[0].process(frames[2*i]*leftTrim.getNextValue());
+                frames[2*i+1] = limiters[1].process(frames[2*i+1]*rightTrim.getNextValue());
             }
         }
         // A settled 100% mix needs no interpolation or delayed reads.
@@ -351,10 +357,17 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
         start += n;
     }
     spectrum.push(buffer);
+    const auto publish = [](std::atomic<float>& slot,float value)
+    {
+        auto held = slot.load(std::memory_order_relaxed);
+        while (value > held && !slot.compare_exchange_weak(held,value,std::memory_order_relaxed)) {}
+    };
     for (int ch = 0; ch < 2; ++ch)
     {
-        auto held = peaks[ch].load(std::memory_order_relaxed);
-        while (peak[ch] > held && !peaks[ch].compare_exchange_weak(held, peak[ch], std::memory_order_relaxed)) {}
+        publish(peaks[ch],peak[ch]);
+        const auto reduction = limiters[ch].takeReduction();
+        if (reduction>0 && !hostBypass && wetMix.getCurrentValue()>0)
+            publish(reductions[ch],reduction);
     }
 }
 

@@ -98,8 +98,8 @@ function(adapt_dsp rel)
         for (auto& filter : *bank) filter.Reset();
     high_pass_[0].RefreshFilter(]=] contents "${contents}")
     elseif(rel STREQUAL "ViPER")
-        # Processor applies the master gain per sample, then uses ViPER's
-        # SoftwareLimiter itself. Keep exactly one lookahead delay in the path.
+        # Processor applies the master gain per sample, then uses the host's
+        # rate-aware limiter. Keep exactly one lookahead delay in the path.
         replace_dsp_range("        if (frame_scale_ != 1.0) {"
                           "        if (!adaptive_buffer_.PopFrames(buffer.data(), tmp_buf_size))" "")
         # Bass setters are grouped. A moving gain must not restart the
@@ -109,26 +109,6 @@ function(adapt_dsp rel)
                 "    if (!p.anti_pop || !last_applied_.${group}.anti_pop || !last_applied_.${group}.enable)\n        viper_${group}_.SetAntiPop(p.anti_pop);"
                 contents "${contents}")
         endforeach()
-    elseif(rel STREQUAL "effects/SoftwareLimiter")
-        # The peak is over the 256 samples BEFORE the incoming one. Reuse
-        # the tree storage for suffix maxima and a running prefix maximum.
-        # Leave the gate, gain envelope and delayed output unchanged.
-        replace_dsp_range("    const float window_peak =" "    const float target_gain =" [=[
-    float& prefix = arr512_[kLookahead];
-    if (wi == 0) {
-        prefix = 0.0f;
-        float peak = 0.0f;
-        for (uint32_t i = kLookahead; i-- > 0;) {
-            peak = std::max(peak, std::fabs(arr256_[i]));
-            arr512_[i] = peak;
-        }
-    }
-    const float window_peak = std::max(prefix, arr512_[wi]);
-    prefix = std::max(prefix, std::fabs(sample));
-
-]=])
-        replace_dsp_range("    uint32_t node = kLookahead" "    arr256_[wi] = sample;" "")
-        string(PREPEND contents "#include <algorithm>\n")
     elseif(rel STREQUAL "effects/ViPERBass" OR rel STREQUAL "effects/ViPERBassMono")
         # Restoring coefficients alone does not clear the low-pass delay elements.
         if(rel STREQUAL "effects/ViPERBass")
@@ -207,7 +187,6 @@ adapt_dsp(effects/AnalogX)
 target_sources(ViPERDSP PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/CrossoverProcessing.cpp")
 adapt_dsp(effects/DynamicEQ)
 adapt_dsp(effects/LUFSTargeting)
-adapt_dsp(effects/SoftwareLimiter)
 adapt_dsp(effects/VHE)
 adapt_dsp(effects/ViPERBass)
 adapt_dsp(effects/ViPERBassMono)

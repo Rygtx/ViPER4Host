@@ -238,6 +238,12 @@ struct DynamicCard final : PlotCard
         addAndMakeVisible(plot);
         count.sendInitialUpdate();
     }
+    String inactiveReason() const override
+    {
+        for (int i=0; i<picker.count; ++i)
+            if (std::abs(control(dynamicKey(i,filterGain)).slider.getValue())>0.05) return {};
+        return "hint.flatDynamic";
+    }
     void finishEdit() override { plot.finish(); }
     void showBand(int index)
     {
@@ -252,8 +258,7 @@ struct DynamicCard final : PlotCard
     void translateControls() override
     {
         PlotCard::translateControls();
-        for (auto* shape : shapes)
-            for (auto* item : shape->items) item->setTitle(tr(*this,item->getName()));
+        for (auto* shape : shapes) shape->translateControls();
         plot.setTitle(tr(*this,"eq.targetResponse"));
         plot.setTooltip(tr(*this,"eq.dragHint"));
         for (auto* item : picker.items) item->setTitle(tr(*this,"band.edit")+" "+item->getName());

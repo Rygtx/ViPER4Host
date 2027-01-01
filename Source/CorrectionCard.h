@@ -27,7 +27,13 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
                     safe->loadFile(file);
                 });
         };
-        remove.onClick = [this] { source.clear(key); failed=false; update(hz); };
+        remove.onClick = [this]
+        {
+            source.clear(key);
+            failed=false;
+            update(hz);
+            if (onFileChanged) onFileChanged();
+        };
         update(0);
     }
     bool isInterestedInFileDrag(const StringArray& files) override
@@ -51,6 +57,7 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
         failed = !source.load(key,file);
         failureRevision = source.revision.load();
         update(hz);
+        if (!failed && onFileChanged) onFileChanged();
     }
     void paintOverChildren(Graphics& g) override
     {
@@ -141,6 +148,12 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
             label(g,message,{246,10,401,36},13.5f,warning ? accentText(pink) : muted,true,Justification::centredRight);
     }
     Correction& source;
+    String inactiveReason() const override
+    {
+        if (data.name.isEmpty()) return "file.missing";
+        return mismatch() ? "file.rateMismatch" : String();
+    }
+    std::function<void()> onFileChanged;
     Correction::Info data;
     Action open,remove;
     int hz = 0;

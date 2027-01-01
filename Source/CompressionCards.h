@@ -250,6 +250,12 @@ struct SplitCard final : Card
         label(g,tr(*this,titleOf(triOn)),{62,10,145,35},18,ink,true,Justification::centredLeft);
         label(g,tr(*this,"param.bands"),{207,9,69,35},14,muted,true);
     }
+    String inactiveReason() const override
+    {
+        for (int i=0; i<picker.count; ++i)
+            if (picker.isOn(i)) return {};
+        return "hint.noActiveBands";
+    }
     void finishEdit() override
     {
         graph.finish();

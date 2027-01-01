@@ -100,7 +100,7 @@ struct Meters final : Button
         const bool overload = held[0] > 0 || held[1] > 0;
         const Colour warning(0xffff9990);
         label(g,tr(*this,"meter.title"),{0,0,120,24},16,white,true,Justification::centredLeft);
-        label(g,tr(*this,overload ? "meter.over" : "meter.peak")+"  /  dBFS",{120,0,112,24},13,
+        label(g,tr(*this,overload ? "meter.over" : (over || hasKeyboardFocus(false)) ? "meter.hold" : "meter.peak")+"  /  dBFS",{120,0,112,24},13,
               overload ? warning : over ? white : monitorText,true,Justification::centredRight);
         for (int i = 0; i < 2; ++i)
         {
@@ -120,7 +120,7 @@ struct Meters final : Button
                 g.fillRoundedRectangle(x,y+1,2.5f,18,1);
             }
             const auto value = over || hasKeyboardFocus(false) ? held[i] : db[i];
-            label(g,value <= -60 ? String(u8"−∞") : String(value,1),{184,y,48,20},
+            label(g,value <= -60 ? String(u8"≤−60") : String(value,1),{184,y,48,20},
                   14,held[i] > 0 || value >= -0.1f ? warning : white,true,Justification::centredRight);
         }
         if (hasKeyboardFocus(false))

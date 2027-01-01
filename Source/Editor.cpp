@@ -3,6 +3,7 @@
 #include "CompressionCards.h"
 #include "EffectBrowser.h"
 #include "Listening.h"
+#include "OutputCard.h"
 #include "PadCard.h"
 #include "PresetMenu.h"
 #include "Spectrum.h"
@@ -80,6 +81,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         : processor(p), spectrum(p.spectrum), preview(p.auditionDry), global(p.state,bypass,pink),
           blend(p.state,mix,purple), volume(p.state,output,pink), presets(p)
     {
+        setOpaque(true);
         setLookAndFeel(&look);
         setSize(panelW,panelH);
         auto put = [this](Component& item, int x, int y, int w, int h)
@@ -90,6 +92,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         put(spectrum,38,106,238,236);
         put(meters,41,352,232,82);
         for (auto& peak : processor.peaks) peak.exchange(0);
+        for (auto& reduction : processor.reductions) reduction.exchange(0);
         put(preview,143,465,135,32);
         put(blend,34,508,246,55);
         put(volume,34,575,246,55);
@@ -133,7 +136,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         languages.setComponentID("language");
         languages.onChange = [this]
         {
-            processor.language.store(jlimit(0,languageCount-1,languages.getSelectedId()-1));
+            const int locale = jlimit(0,languageCount-1,languages.getSelectedId()-1);
+            if (processor.language.exchange(locale)!=locale) notifyHost();
             translateEditor();
         };
         const String names[] { "page.tone","page.bass","page.eq","page.space","page.compression","page.correction","page.output" };
@@ -205,6 +209,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             addChildComponent(pages[page].cards[section].add(card));
             card->setBounds(bounds);
             browser.add(*card,page,section);
+            if (auto* file = dynamic_cast<CorrectionCard*>(card))
+                file->onFileChanged = [this]{ notifyHost(); };
             if (card->toggle)
                 card->toggle->button.onClick = [this,page,card]
                 {
@@ -274,7 +280,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         add(outputPage,playOn,note,{playStrength,playMax,playLevel});
         add(outputPage,lufsOn,level,{target,maxGain},lufsSpeed);
         place(outputPage,new ChannelCard(p.state),grid(2));
-        add(outputPage,ceiling,shield,{ceiling});
+        outputCard = new OutputCard(p.state);
+        place(outputPage,outputCard,grid(3));
 
         browser.layout(tabs);
         translateEditor();
@@ -289,6 +296,11 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         // An editor may close mid-drag while the host stays open.
         finishEdits();
         setLookAndFeel(nullptr);
+    }
+
+    void notifyHost()
+    {
+        processor.updateHostDisplay(AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     }
 
     void finishEdits()
@@ -367,6 +379,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const Rectangle<int> full {column,157,rackWidth,495};
         graphicCard->setBounds(graphicCard->zoom.getToggleState() ? full : full.withHeight(245));
         dynamicCard->setBounds(dynamicCard->zoom.getToggleState() ? full : full.withTop(410));
+        refreshHint();
     }
 
     bool keyPressed(const KeyPress& key) override
@@ -399,8 +412,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         languages.setSelectedId(look.language+1,dontSendNotification);
         languages.setTitle(tr(*this,"language.title"));
         presets.translateControl();
-        spectrum.setTitle(tr(*this,"spectrum.title"));
-        spectrum.setTooltip(tr(*this,"spectrum.pinHint"));
+        spectrum.translateControl();
         global.button.setTitle(tr(*this,"master.bypass"));
         global.button.setTooltip(tr(*this,"hint.bypass"));
         // Keep the same icon and text gap in every language. Share unused space evenly.
@@ -428,6 +440,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             for (auto& section : page.cards)
                 for (auto* card : section) card->translateControls();
         }
+        refreshHint();
         repaint();
     }
 
@@ -462,9 +475,16 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         }
         meters.update(processor.peaks);
         browser.update();
-        const bool canCompare = Processor::supportsRate(rate) && !global.button.getToggleState()
-                              && blend.slider.getValue()>0 && !processor.isNonRealtime();
+        const bool wet = Processor::supportsRate(rate) && !global.button.getToggleState()
+                      && blend.slider.getValue()>0 && !processor.hostBypassed.load();
+        const bool canCompare = wet && !processor.isNonRealtime();
         if (canCompare != preview.isEnabled()) setAvailable(preview,canCompare);
+        outputCard->update(processor.reductions,wet && !processor.auditionDry.load());
+        refreshHint();
+    }
+
+    void refreshHint()
+    {
         auto current = presets.notice();
         if (current.isEmpty()) current = tr(*this,hint());
         if (current != lastHint)
@@ -494,6 +514,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             return meters.held[0]>0 || meters.held[1]>0 ? "meter.overloadHint"
                                                       : "meter.hint";
         if (global.button.getToggleState()) return "hint.bypassed";
+        if (processor.hostBypassed.load()) return "hint.hostBypass";
         if (blend.slider.getValue()==0) return "hint.dryOnly";
 
         // Use the existing footer for help, including when an inactive
@@ -502,11 +523,19 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const auto* over = mouse.getComponentUnderMouse();
         if (over && isParentOf(over))
         {
+            if (over==&outputCard->meter) return "limiter.hint";
+            if (over==outputCard || over->findParentComponentOfClass<OutputCard>()) return "help.ceiling";
             if (over==&preview) return "preview.hint";
             if (over==&browser.launch) return "overview.countHint";
-            if (const auto* card = over->findParentComponentOfClass<Card>(); card && card->toggle && over==&card->toggle->button)
-                if (const auto help = effectHelp(card->key); help.isNotEmpty()) return help;
+            const auto* parent = over->findParentComponentOfClass<Card>();
+            if (parent && parent->toggle && over==&parent->toggle->button)
+            {
+                if (parent->toggle->button.getToggleState())
+                    if (auto reason=parent->inactiveReason(); reason.isNotEmpty()) return reason;
+                if (const auto help = effectHelp(parent->key); help.isNotEmpty()) return help;
+            }
             if (over==&spectrum) return "spectrum.pinHint";
+            if (spectrum.isParentOf(over)) return spectrum.referenceHint();
             if (over==&global.button) return "hint.bypass";
             const auto* c = over->findParentComponentOfClass<Control>();
             if (c && c->inactiveHint.isNotEmpty()) return c->inactiveHint;
@@ -516,8 +545,9 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
                                       || over==&dynamicCard->plot || dynamic_cast<const CrossoverPlot*>(over)
                                       || over==fet->graph.get()))
             {
-                const auto* card = over->findParentComponentOfClass<Card>();
-                if (card && card->toggle && !card->toggle->button.getToggleState())
+                if (parent && parent->findParentComponentOfClass<SplitCard>() && !split->toggle->button.getToggleState())
+                    return "hint.bandSwitches";
+                if (parent && parent->toggle && !parent->toggle->button.getToggleState())
                     return "hint.enableEffect";
             }
             if (c)
@@ -536,6 +566,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             if (const auto* xy=dynamic_cast<const XYPad*>(over); xy && !xy->horizontal.isEnabled())
                 return "hint.subwoofer";
         }
+        if (currentPage==eqPage && dynamicCard->isVisible() && dynamicCard->toggle->button.getToggleState())
+            if (auto reason=dynamicCard->inactiveReason(); reason.isNotEmpty()) return reason;
         if (currentPage==eqPage) return "hint.eq";
         if (currentPage==tonePage || currentPage==bassPage)
             return "hint.pad";
@@ -549,9 +581,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
                                                     : "hint.threshold";
             if (split->toggle->button.getToggleState())
             {
-                for (int i=0; i<split->picker.count; ++i)
-                    if (split->picker.isOn(i)) return "hint.activeBands";
-                return "hint.noActiveBands";
+                if (auto reason=split->inactiveReason(); reason.isNotEmpty()) return reason;
+                return "hint.activeBands";
             }
             return "hint.bandSwitches";
         }
@@ -594,6 +625,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     OwnedArray<Action> tabs;
     PageContent pages[pageCount];
     Card* vheCard = nullptr;
+    OutputCard* outputCard = nullptr;
     GraphicCard* graphicCard = nullptr;
     DynamicCard* dynamicCard = nullptr;
     CompressionCard* fet = nullptr;
@@ -607,6 +639,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
 Editor::Editor(Processor& p) : AudioProcessorEditor(p), panel(std::make_unique<Panel>(p))
 {
+    setOpaque(true);
     addAndMakeVisible(*panel);
     setResizable(true,true);
     setResizeLimits(798,510,1596,1020);

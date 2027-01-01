@@ -94,7 +94,8 @@ if(WIN32)
     install(DIRECTORY "$<GENEX_EVAL:$<TARGET_PROPERTY:ViPER4Host_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
             DESTINATION VST3)
     install(FILES README.md Defaults.md DESTINATION .)
-    install(FILES Assets/Preview.png Assets/Presets.png Assets/Equalizer.png Assets/Compressor.png DESTINATION Assets)
+    install(FILES Assets/Preview.png Assets/Presets.png Assets/Equalizer.png Assets/Compressor.png
+            Assets/Limiter.png DESTINATION Assets)
     install(FILES extern/ViPERDSP/README.md DESTINATION Notices RENAME ViPERDSP.md)
     install(FILES extern/JUCE/LICENSE.md DESTINATION Notices RENAME JUCE.md)
     install(FILES extern/FST/LICENSE DESTINATION Notices RENAME FST.txt)

@@ -13,6 +13,7 @@ void listeningTests(bool screenshots, bool nativeWindow)
     editor->setVisible(true);
     if (nativeWindow) check(editor->isShowing() && editor->getPeer(),"No editor peer");
 
+    monitorTests(fx,*editor,screenshots);
     auto& panel = *editor->getChildComponent(0);
     auto& browser = *dynamic_cast<ui::EffectBrowser*>(find(panel,"effectBrowser"));
     auto& preview = *dynamic_cast<ui::DryPreview*>(find(panel,"dryPreview"));

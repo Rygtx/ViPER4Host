@@ -2,7 +2,7 @@
 #include "Parameters.h"
 #include "Correction.h"
 #include "SpectrumTap.h"
-#include <viper/effects/SoftwareLimiter.h>
+#include "OutputLimiter.h"
 
 class ViPER;
 
@@ -65,9 +65,11 @@ public:
     bool isSavedVersion(const juce::File&) const;
 
     Values readValues() const noexcept;
-    static constexpr int latency = 256;
+    static constexpr int latency = OutputLimiter::latency;
     State state { *this, nullptr, "ViPER4Host", makeLayout() };
     std::array<std::atomic<float>, 2> peaks {};
+    std::array<std::atomic<float>, 2> reductions {};
+    std::atomic<bool> hostBypassed { false };
     SpectrumTap spectrum;
     Correction correction;
     std::atomic<int> language { 0 }; // Editor preference, outside the automation parameter list.
@@ -102,7 +104,7 @@ private:
     juce::SmoothedValue<float> wetMix, leftTrim, rightTrim;
     void updateMix(bool reset) noexcept;
     bool auditioning = false;
-    std::array<SoftwareLimiter, 2> limiters;
+    std::array<OutputLimiter, 2> limiters;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };
 }
