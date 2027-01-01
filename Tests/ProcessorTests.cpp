@@ -4,6 +4,7 @@
 #include "CompressionCards.h"
 #include "CorrectionCard.h"
 #include "PadCard.h"
+#include "PresetMenu.h"
 #include "Spectrum.h"
 #include <viper/utils/MultiBiquad.h>
 #include <viper/utils/MinPhaseIIRCoeffs.h>
@@ -968,6 +969,7 @@ void previewAudio(Processor& fx)
 
 #include "ConvolutionTests.inc"
 #include "ParameterCoverage.inc"
+#include "PresetTests.inc"
 #include "InteractionTests.inc"
 #include "ListeningTests.inc"
 
@@ -1139,6 +1141,7 @@ try
     }
     if (argc > 1 && juce::String(argv[1]) == "--window")
     {
+        presetEditorTests(true,true);
         listeningTests(true,true);
         return 0;
     }
@@ -1152,6 +1155,8 @@ try
     transparentEffectTests(processor);
     bankAudioTests(processor);
     fileTests(processor);
+    presetTests();
+    presetEditorTests(argc > 1 && juce::String(argv[1]) == "--screenshots");
     convolutionTests(processor);
     tapTests();
     spectrumTests(processor);

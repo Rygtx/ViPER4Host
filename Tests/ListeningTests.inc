@@ -18,6 +18,8 @@ void listeningTests(bool screenshots, bool nativeWindow)
     auto& preview = *dynamic_cast<ui::DryPreview*>(find(panel,"dryPreview"));
     auto& meters = *dynamic_cast<ui::Meters*>(find(panel,"outputPeak"));
     auto& langs = *dynamic_cast<ComboBox*>(find(panel,"language"));
+    auto* presets = dynamic_cast<Button*>(find(panel,"presets"));
+    check(presets && presets->onClick,"Missing preset menu");
     auto& zoom = *dynamic_cast<Button*>(find(panel,"zoomGraphic"));
     auto fits = [](String s,float height,int w,bool bold=true)
     {
@@ -44,6 +46,12 @@ void listeningTests(bool screenshots, bool nativeWindow)
         fits(preview.getTitle(),13.5f,preview.getWidth()-27);
         fits(style::tr(panel,u8"正在听原声"),13.5f,preview.getWidth()-27);
         fits(browser.launch.getTitle(),15,browser.launch.getWidth()-84);
+        check(presets->getTitle().startsWith(style::tr(panel,u8"预设")),"Untranslated preset menu");
+        fits(style::tr(panel,u8"未命名"),15,presets->getWidth()-89);
+        fits(langs.getText(),16,langs.getWidth()-68);
+        fits(style::tr(panel,u8"已旁路"),16,find(panel,"bypass")->getWidth()-48);
+        fits(style::tr(panel,u8"等待音频设备"),15,145);
+        fits(u8"256 samples · 5.80 ms",13.5f,145,false);
         check(preview.getTitle()==style::tr(panel,u8"按住听原声"),"Untranslated preview");
         for (int width : {798,1064,1596})
         {
@@ -52,6 +60,9 @@ void listeningTests(bool screenshots, bool nativeWindow)
             accessible(preview);
             accessible(meters);
             accessible(browser.launch);
+            accessible(*presets);
+            accessible(*find(panel,"previousPreset"));
+            accessible(*find(panel,"nextPreset"));
             browser.launch.onClick();
             check(browser.isVisible() && browser.count==5 && browser.blocked==2,"Missing file status");
             for (auto* e : browser.entries)

@@ -120,6 +120,12 @@ struct PreparedFile
         effect = std::make_unique<T>();
         if (!effect->decode(data)) return false;
         metadata = {name,effect->rate};
+        // Compare the source, even when a different profile has the same filename.
+        // Do this once on import, never in process() or on each editor refresh.
+        metadata.signature = (uint64)name.hashCode64();
+        const auto* src = static_cast<const uint8*>(data.getData());
+        for (size_t i=0; i<data.getSize(); ++i)
+            metadata.signature = metadata.signature * 101 + src[i];
         bytes = std::move(data);
         return true;
     }

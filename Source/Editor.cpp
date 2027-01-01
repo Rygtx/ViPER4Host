@@ -4,6 +4,7 @@
 #include "EffectBrowser.h"
 #include "Listening.h"
 #include "PadCard.h"
+#include "PresetMenu.h"
 #include "Spectrum.h"
 
 namespace viperhost
@@ -33,7 +34,7 @@ void drawBackdrop(Graphics& g, int language, const String& hint)
     g.fillRect(0,0,panelW,74);
     g.setColour(rim);
     g.drawHorizontalLine(74,0,panelW);
-    g.drawVerticalLine(293,21,53);
+    g.drawVerticalLine(256,21,53);
     g.setColour(Colour(0xff583967));
     g.fillRoundedRectangle(25,13,48,48,13.6f);
     constexpr float heights[] { 10.4f,24,33.6f,19.2f,10.4f };
@@ -54,7 +55,7 @@ void drawBackdrop(Graphics& g, int language, const String& hint)
     icon(g,equaliser,{40,471,20,20},purple);
     label(g,translate(language,u8"主控"),{69,464,72,34},18.5f,ink,true,Justification::centredLeft);
     label(g,"ViPERDSP    /    ViPER4Host    " JucePlugin_VersionString, {20,650,274,27},13,muted,true);
-    label(g,translate(language,hint),{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
+    label(g,hint,{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
 }
 
 }
@@ -76,7 +77,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     };
 
     explicit Panel(Processor& p)
-        : processor(p), spectrum(p.spectrum), preview(p.auditionDry), global(p.state,bypass,pink), blend(p.state,mix,purple), volume(p.state,output,pink)
+        : processor(p), spectrum(p.spectrum), preview(p.auditionDry), global(p.state,bypass,pink),
+          blend(p.state,mix,purple), volume(p.state,output,pink), presets(p)
     {
         setLookAndFeel(&look);
         setSize(panelW,panelH);
@@ -91,9 +93,11 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         put(preview,143,465,135,32);
         put(blend,34,508,246,55);
         put(volume,34,575,246,55);
-        put(global,897,13,146,48);
-        put(browser.launch,511,15,167,44);
-        put(languages,695,15,184,44);
+        put(presets,421,15,188,44);
+        presets.finishEdits = [this]{ finishEdits(); };
+        put(browser.launch,615,15,150,44);
+        put(languages,771,15,140,44);
+        put(global,917,13,127,48);
         addChildComponent(browser);
         browser.setBounds(column,157,rackWidth,495);
         browser.launch.onClick = [this]
@@ -284,14 +288,20 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     {
         stopTimer();
         // An editor may close mid-drag while the host stays open.
+        finishEdits();
+        setLookAndFeel(nullptr);
+    }
+
+    void finishEdits()
+    {
         blend.finishEdit();
         volume.finishEdit();
         for (auto* card : pages[currentPage].cards[pages[currentPage].selected]) card->finishAllEdits();
-        setLookAndFeel(nullptr);
     }
 
     CorrectionCard* dropTarget(const StringArray& files) const
     {
+        if (presets.library.isVisible()) return nullptr;
         for (auto* c : pages[correctionPage].cards[0])
             if (auto* card = dynamic_cast<CorrectionCard*>(c); card && card->isInterestedInFileDrag(files))
                 return card;
@@ -315,6 +325,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     }
     void paintOverChildren(Graphics& g) override
     {
+        if (presets.library.isVisible()) return;
         if (highlighted)
         {
             g.setColour(solid(highlighted->colour).withAlpha(std::min(1.0f,highlightTicks/14.0f)));
@@ -388,6 +399,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         look.language = processor.language.load();
         languages.setSelectedId(look.language+1,dontSendNotification);
         languages.setTitle(tr(*this,u8"语言"));
+        presets.translateControl();
         spectrum.setTitle(tr(*this,u8"实时频谱"));
         spectrum.setTooltip(tr(*this,u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁"));
         global.button.setTitle(tr(*this,u8"旁路"));
@@ -430,6 +442,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const auto hz = processor.currentRate.load();
         spectrum.update(hz);
         if (look.language != processor.language.load()) translateEditor();
+        presets.update();
         const auto revision = processor.correction.revision.load();
         const bool filesChanged = rate != hz || revision != fileRevision;
         if (filesChanged)
@@ -446,14 +459,15 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             rate = hz;
             dynamicCard->plot.setRate(rate);
             meters.clearHold();
-            repaint(column,12,190,50);
+            repaint(266,12,154,50);
         }
         meters.update(processor.peaks);
         browser.update();
         const bool canCompare = Processor::supportsRate(rate) && !global.button.getToggleState()
                               && blend.slider.getValue()>0 && !processor.isNonRealtime();
         if (canCompare != preview.isEnabled()) setAvailable(preview,canCompare);
-        const auto current = hint();
+        auto current = presets.notice();
+        if (current.isEmpty()) current = tr(*this,hint());
         if (current != lastHint)
         {
             lastHint = current;
@@ -463,6 +477,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     String hint() const
     {
+        if (presets.isMouseOver(true)) return PresetMenu::hint;
         if (auto* edit = dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()); edit && isParentOf(edit))
             if (const auto* label = edit->findParentComponentOfClass<NumericLabel>())
                 if (!parseValue(label->key,edit->getText(),InputRange::reject))
@@ -553,15 +568,14 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             return drawMonitor(g);
         drawBackdrop(g,look.language,lastHint);
         const bool valid = Processor::supportsRate(rate);
-        icon(g,headphones,{column+4,27,20,20},valid ? purple : muted);
         if (!rate)
-            label(g,tr(*this,u8"等待音频设备"),{column+33,15,158,44},15,muted,true,Justification::centredLeft);
+            label(g,tr(*this,u8"等待音频设备"),{270,15,145,44},15,muted,true,Justification::centredLeft);
         else
         {
-            label(g,String(rate)+" Hz",{column+33,13,158,25},16,ink,true,Justification::centredLeft);
-            const auto delay = String(Processor::latency)+" samples  "+String(u8"·")+"  "
+            label(g,String(rate)+" Hz",{270,13,145,25},16,ink,true,Justification::centredLeft);
+            const auto delay = String(Processor::latency)+" samples "+String(u8"·")+" "
                              + String(1000.0 * Processor::latency/rate,2)+" ms";
-            label(g,valid ? delay : tr(*this,u8"原声直通"),{column+33,36,158,23},13.5f,
+            label(g,valid ? delay : tr(*this,u8"原声直通"),{270,36,145,23},13.5f,
                   valid ? muted : solid(pink),false,Justification::centredLeft);
         }
     }
@@ -573,6 +587,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     DryPreview preview;
     Switch global;
     Control blend, volume;
+    PresetMenu presets;
     ComboBox languages;
     int rate = 0, currentPage = tonePage;
     unsigned fileRevision = 0;

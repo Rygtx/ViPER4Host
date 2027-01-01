@@ -1,23 +1,27 @@
 #include "Processor.h"
 #include "Editor.h"
 #include <viper/ViPER.h>
+#include <algorithm>
 #include <charconv>
+#include <cstring>
 
 namespace viperhost
 {
 namespace
 {
 constexpr int stateVersion = 3;
+// A 4 MiB impulse and 64 KiB profile fit after Base64 encoding, with room for all parameters.
+constexpr int maxPresetBytes = 8*1024*1024;
 
 // Reject malformed parameter data before replacing any part of a project.
 // An invalid choice can otherwise reach the DSP as a bank or band index.
-bool validParameterData(const juce::XmlElement& xml,const State& state)
+bool validParameterData(const juce::XmlElement& xml,const State& state,Values& values)
 {
     if (xml.getNumChildElements()!=numKeys) return false;
     std::array<bool,numKeys> seen {};
     for (const auto* child : xml.getChildIterator())
     {
-        if (!child->hasTagName("PARAM")) return false;
+        if (child->getTagName()!="PARAM" || child->getNumChildElements()!=0) return false;
         const auto* param = state.getParameter(child->getStringAttribute("id"));
         if (!param) return false;
         const auto index = param->getParameterIndex();
@@ -33,6 +37,7 @@ bool validParameterData(const juce::XmlElement& xml,const State& state)
         if (result.ec!=std::errc() || result.ptr!=last || !std::isfinite(value)
             || value<range.start || value>range.end
             || (param->isDiscrete() && std::trunc(value)!=value)) return false;
+        values[index] = value;
     }
     return true;
 }
@@ -73,6 +78,7 @@ Processor::Processor() : AudioProcessor(BusesProperties()
         raw[i] = state.getRawParameterValue(defs[i].id);
         state.addParameterListener(defs[i].id,this);
     }
+    defaultBaseline = presetBaseline = soundSignature(readValues());
     setLatencySamples(latency);
 }
 
@@ -358,13 +364,49 @@ juce::AudioProcessorParameter* Processor::getBypassParameter() const
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
 
-void Processor::getStateInformation(juce::MemoryBlock& data)
+std::unique_ptr<juce::XmlElement> Processor::audioStateXml()
 {
-    if (auto xml = state.copyState().createXml())
+    auto xml = state.copyState().createXml();
+    if (xml)
     {
         xml->setAttribute("parameterVersion", stateVersion);
         correction.save(*xml);
+    }
+    return xml;
+}
+
+bool Processor::restoreAudioState(juce::XmlElement& xml,Values& values)
+{
+    if (xml.getTagName()!=state.state.getType().toString() || xml.getStringAttribute("parameterVersion")!=juce::String(stateVersion)
+        || !validParameterData(xml,state,values) || !correction.restore(xml))
+        return false;
+
+    xml.removeAttribute("editorLanguage");
+    xml.removeAttribute("presetName");
+    xml.removeAttribute("presetBaseline");
+    xml.removeAttribute("parameterVersion");
+    for (auto key : {irOn,ddcOn})
+    {
+        xml.removeAttribute(juce::String(defs[key].id)+"File");
+        xml.removeAttribute(juce::String(defs[key].id)+"Data");
+    }
+    state.replaceState(juce::ValueTree::fromXml(xml));
+    return true;
+}
+
+void Processor::getStateInformation(juce::MemoryBlock& data)
+{
+    if (auto xml = audioStateXml())
+    {
         xml->setAttribute("editorLanguage", language.load());
+        {
+            const juce::ScopedLock lock(presetLock);
+            if (presetName.isNotEmpty())
+            {
+                xml->setAttribute("presetName",presetName);
+                xml->setAttribute("presetBaseline",juce::String::toHexString(presetBaseline));
+            }
+        }
         copyXmlToBinary(*xml, data);
     }
 }
@@ -373,19 +415,124 @@ void Processor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size))
     {
-        if (!xml->hasTagName(state.state.getType()) || xml->getIntAttribute("parameterVersion") != stateVersion
-            || !validParameterData(*xml,state) || !correction.restore(*xml))
-            return;
-        language.store(juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0)));
-        xml->removeAttribute("editorLanguage");
-        xml->removeAttribute("parameterVersion");
-        for (auto key : {irOn,ddcOn})
-        {
-            xml->removeAttribute(juce::String(defs[key].id)+"File");
-            xml->removeAttribute(juce::String(defs[key].id)+"Data");
-        }
-        state.replaceState(juce::ValueTree::fromXml(*xml));
+        const int locale = juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0));
+        const auto name = xml->getStringAttribute("presetName");
+        const auto baseline = xml->getStringAttribute("presetBaseline");
+        Values values;
+        if (!restoreAudioState(*xml,values)) return;
+        language.store(locale);
+        const juce::ScopedLock lock(presetLock);
+        // A project carries only a display name. Never trust it as a path or
+        // as proof that an existing file in this user's library is unchanged.
+        savedVersion = {};
+        presetName = baseline.isNotEmpty() && baseline.length()<=16 && baseline.containsOnly("0123456789abcdefABCDEF")
+                   ? name : juce::String();
+        presetBaseline = presetName.isEmpty() ? defaultBaseline : (juce::uint64)baseline.getHexValue64();
     }
+}
+
+juce::uint64 Processor::soundSignature(const Values& values) const
+{
+    // Compare parameter steps so that a round trip through normalised host
+    // values or XML does not show a spurious edit.
+    juce::uint64 signature = correction.info(irOn).signature;
+    signature = signature * 1000003 + correction.info(ddcOn).signature;
+    for (int i=0; i<numKeys; ++i)
+        signature = signature * 1000003 + juce::roundToInt((values[i]-defs[i].min)/defs[i].step);
+    return signature;
+}
+
+Processor::PresetStatus Processor::presetStatus() const
+{
+    const auto current = soundSignature(readValues());
+    const juce::ScopedLock lock(presetLock);
+    return {presetName,current!=presetBaseline};
+}
+
+void Processor::rememberPreset(const juce::File& file,const Values& values)
+{
+    const auto baseline = soundSignature(values);
+    const auto version = PresetVersion::read(file);
+    {
+        const juce::ScopedLock lock(presetLock);
+        presetName = file.getFileNameWithoutExtension();
+        presetBaseline = baseline;
+        savedVersion = version;
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+bool Processor::isSavedVersion(const juce::File& file) const
+{
+    const auto version = PresetVersion::read(file);
+    const juce::ScopedLock lock(presetLock);
+    return version.id!=0 && savedVersion==version && presetName.equalsIgnoreCase(file.getFileNameWithoutExtension());
+}
+
+void Processor::renameCurrentPreset(const juce::String& from,const juce::String& to)
+{
+    {
+        const juce::ScopedLock lock(presetLock);
+        if (!presetName.equalsIgnoreCase(from)) return;
+        presetName = to;
+        if (to.isEmpty())
+        {
+            presetBaseline = defaultBaseline;
+            savedVersion = {};
+        }
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void Processor::restoreDefaults()
+{
+    auditionDry.store(false);
+    for (int i=0; i<numKeys; ++i) setValue(state,(Key)i,defs[i].initial);
+    correction.clear(irOn);
+    correction.clear(ddcOn);
+    {
+        const juce::ScopedLock lock(presetLock);
+        presetName.clear();
+        presetBaseline = defaultBaseline;
+        savedVersion = {};
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+bool Processor::savePreset(const juce::File& file)
+{
+    const auto xml = audioStateXml();
+    Values values;
+    // XmlElement::writeTo(File) flushes a temporary file before replacing the destination.
+    if (!xml || !validParameterData(*xml,state,values) || file.isDirectory()
+        || !xml->writeTo(file,juce::XmlElement::TextFormat().withoutHeader())) return false;
+    rememberPreset(file,values);
+    return true;
+}
+
+bool Processor::loadPreset(const juce::File& file)
+{
+    juce::FileInputStream input(file);
+    if (input.failedToOpen()) return false;
+    const auto size = input.getTotalLength();
+    if (size<=0 || size>maxPresetBytes) return false;
+
+    juce::MemoryBlock data;
+    if (input.readIntoMemoryBlock(data,size)!=(size_t)size) return false;
+    const auto* bytes = static_cast<const char*>(data.getData());
+    if (std::memchr(bytes,0,(size_t)size) || !juce::CharPointer_UTF8::isValidString(bytes,(int)size)) return false;
+    // Bound the tree before parsing. Allow a declaration, one root and a pair of tags per parameter.
+    if (std::count(bytes,bytes+size,'<')>2*numKeys+3) return false;
+    const auto text = juce::String::fromUTF8(bytes,(int)size).trim();
+    const auto endTag = "</"+state.state.getType().toString()+">";
+    if (text.contains("<!") || !text.endsWith(endTag) || text.indexOf(endTag)!=text.length()-endTag.length()) return false;
+    auto xml = juce::parseXML(text);
+    Values values;
+    if (!xml || !restoreAudioState(*xml,values)) return false;
+
+    auditionDry.store(false);
+    rememberPreset(file,values);
+    return true;
 }
 }
 

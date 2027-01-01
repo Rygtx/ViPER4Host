@@ -15,6 +15,7 @@ public:
     {
         juce::String name;
         int rate = 0;
+        juce::uint64 signature = 0;
     };
     bool load(Key, const juce::File&);
     void clear(Key);

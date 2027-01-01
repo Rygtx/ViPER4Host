@@ -8,6 +8,20 @@ class ViPER;
 
 namespace viperhost
 {
+// Compare file identity as well as time and size. JUCE replaces a preset via
+// a temporary file, even when its new content has exactly the same length.
+struct PresetVersion
+{
+    static PresetVersion read(const juce::File& file)
+    {
+        return {file.getFileIdentifier(),file.getLastModificationTime(),file.getSize()};
+    }
+    bool operator==(const PresetVersion&) const = default;
+    juce::uint64 id = 0;
+    juce::Time modified;
+    juce::int64 size = 0;
+};
+
 class Processor final : public juce::AudioProcessor, private State::Listener
 {
 public:
@@ -37,6 +51,18 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
+    // File I/O and correction decoding run off the audio thread.
+    bool savePreset(const juce::File&);
+    bool loadPreset(const juce::File&);
+    void restoreDefaults();
+    struct PresetStatus
+    {
+        juce::String name;
+        bool modified = false;
+    };
+    PresetStatus presetStatus() const;
+    void renameCurrentPreset(const juce::String& from, const juce::String& to);
+    bool isSavedVersion(const juce::File&) const;
 
     Values readValues() const noexcept;
     static constexpr int latency = 256;
@@ -52,6 +78,15 @@ public:
 
 private:
     static constexpr int block = 256;
+    std::unique_ptr<juce::XmlElement> audioStateXml();
+    bool restoreAudioState(juce::XmlElement&, Values&);
+    juce::uint64 soundSignature(const Values&) const;
+    void rememberPreset(const juce::File&, const Values&);
+    // Shared by successive editors. The audio callback never acquires this lock.
+    juce::CriticalSection presetLock;
+    juce::String presetName;
+    juce::uint64 presetBaseline = 0, defaultBaseline = 0;
+    PresetVersion savedVersion;
     void render(juce::AudioBuffer<float>&, bool);
     void updateOutput(bool snap);
     void configure(const Values&);
