@@ -8,7 +8,7 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
 {
     CorrectionCard(State& state, Correction& fx, Key k)
         : Card(state,k,k==irOn ? layers : headphones,k==irOn ? aqua : peach,{}), source(fx),
-          open(u8"载入",action(true)), remove(u8"清除",action(false))
+          open("file.load",action(true)), remove("file.clear",action(false))
     {
         if (k==irOn) addAndMakeVisible(controls.add(new Control(state,irCross,colour)));
         addAndMakeVisible(open);
@@ -57,19 +57,19 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
         if (!hovering) return;
         auto b = getLocalBounds().toFloat().reduced(4);
         plate(g,b,16,wash(colour,0.08f).withAlpha(0.94f),colour,0);
-        label(g,tr(*this,u8"松开载入文件"),b,18,accentText(colour),true);
+        label(g,tr(*this,"file.drop"),b,18,accentText(colour),true);
     }
     Action::Painter action(bool load)
     {
         return [this,load](Graphics& g,Box b,bool over,bool)
         {
-            auto text = load ? tr(*this,u8"载入") : tr(*this,u8"清除");
+            auto text = load ? tr(*this,"file.load") : tr(*this,"file.clear");
             if (load)
             {
                 g.setColour(wash(colour,over ? 0.16f : 0.10f));
                 g.fillRoundedRectangle(b.reduced(1),11);
                 if (data.name.isEmpty())
-                    text = tr(*this,u8"将文件拖到这里或点击载入") + (key==irOn ? "    WAV / IRS" : "    VDC / TXT");
+                    text = tr(*this,"file.dropOrLoad") + (key==irOn ? "    WAV / IRS" : "    VDC / TXT");
             }
             else
                 plate(g,b.reduced(1),11,over ? wash(pink,0.09f) : white,over ? pink : rim,0);
@@ -79,10 +79,10 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
     void translateControls() override
     {
         Card::translateControls();
-        open.setTitle(tr(*this,u8"载入")+" "+tr(*this,titleOf(key)));
-        remove.setTitle(tr(*this,u8"清除")+" "+tr(*this,titleOf(key)));
-        open.setTooltip(key==irOn ? "WAV / IRS   1–2 ch   16–262144   ≤ 4 MiB" : "VDC / TXT   SR_44100 / SR_48000   ≤ 64 KiB");
-        remove.setTooltip(tr(*this,u8"清除"));
+        open.setTitle(tr(*this,"file.load")+" "+tr(*this,titleOf(key)));
+        remove.setTitle(tr(*this,"file.clear")+" "+tr(*this,titleOf(key)));
+        open.setTooltip(tr(*this,key==irOn ? "file.irInfo" : "file.ddcInfo"));
+        remove.setTooltip(tr(*this,"file.clear"));
     }
     void update(int rate)
     {
@@ -110,11 +110,11 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
     }
     String status() const
     {
-        if (failed) return tr(*this,data.name.isEmpty() ? u8"格式或数据无效" : u8"载入失败，已保留原文件");
-        if (mismatch()) return tr(*this,u8"采样率不匹配，当前直通");
+        if (failed) return tr(*this,data.name.isEmpty() ? "file.invalid" : "file.loadFailed");
+        if (mismatch()) return tr(*this,"file.rateMismatch");
         const bool on = toggle->button.getToggleState();
-        if (data.name.isEmpty() && on) return tr(*this,u8"尚未载入文件，当前直通");
-        if (data.name.isNotEmpty() && !on) return tr(*this,u8"已载入，打开右上角开关试听");
+        if (data.name.isEmpty() && on) return tr(*this,"file.missing");
+        if (data.name.isNotEmpty() && !on) return tr(*this,"file.loaded");
         return {};
     }
     bool mismatch() const
@@ -135,7 +135,7 @@ struct CorrectionCard final : Card, FileDragAndDropTarget, SettableTooltipClient
         const bool warning = failed || mismatch() || (data.name.isEmpty() && toggle->button.getToggleState());
         const auto message = status();
         if (key==ddcOn)
-            label(g,message.isEmpty() ? tr(*this,u8"仅支持 44.1 / 48 kHz") : message,
+            label(g,message.isEmpty() ? tr(*this,"file.supportedRates") : message,
                   {24,112,684,32},14,warning ? accentText(pink) : muted,warning,Justification::centredLeft);
         else if (message.isNotEmpty())
             label(g,message,{246,10,401,36},13.5f,warning ? accentText(pink) : muted,true,Justification::centredRight);

@@ -57,13 +57,8 @@ inline String titleOf(Key k) { return String::fromUTF8(defs[k].label); }
 
 inline String effectHelp(Key k)
 {
-    switch (k)
-    {
-        #define EFFECT_HELP(key,zh,en,ja) case key: return zh;
-        #include "EffectHelp.inc"
-        #undef EFFECT_HELP
-        default: return {};
-    }
+    const auto key = "help." + String(defs[k].id);
+    return translations(0).contains(key) ? key : String();
 }
 
 inline Action::Painter smallButton(Component& owner, String title, Colour colour)
@@ -92,7 +87,7 @@ struct Switch final : Component
             {
                 filledButton(g,b.reduced(2),14,on ? muted : pink,over);
                 icon(g,power,{ 16, b.getCentreY()-10,20,20 },white);
-                label(g,tr(*this,on ? u8"已旁路" : u8"效果开启"), b.withTrimmedLeft(26),16,white,true);
+                label(g,tr(*this,on ? "master.bypassed" : "master.active"), b.withTrimmedLeft(26),16,white,true);
                 return;
             }
             if (b.getWidth() > 70)
@@ -265,7 +260,7 @@ struct Control final : Component, private AsyncUpdater
     }
     String displayName() const
     {
-        if (dynamicField(key,filterQ) && slider.getMaximum() < defs[key].max) return tr(*this,u8"斜率");
+        if (dynamicField(key,filterQ) && slider.getMaximum() < defs[key].max) return tr(*this,"param.slope");
         const auto title = tr(*this,titleOf(key));
         return axis.isEmpty() ? title : axis+"  "+title;
     }
@@ -273,8 +268,8 @@ struct Control final : Component, private AsyncUpdater
     {
         const auto v = (float)slider.editValue();
         String value = defs[key].format(v);
-        if (key == diffLP && v == 0) value = tr(*this,u8"关闭");
-        if ((key == bassFreq || key == monoFreq) && !isEnabled()) value = tr(*this,u8"固定频点");
+        if (key == diffLP && v == 0) value = tr(*this,"state.off");
+        if ((key == bassFreq || key == monoFreq) && !isEnabled()) value = tr(*this,"param.fixed");
         if (key == pan && v != 0) value = String(v<0 ? "L " : "R ") + String(std::abs(v),0) + "%";
         if (!number.isBeingEdited()) number.setText(value,dontSendNotification);
         repaint();
@@ -285,12 +280,12 @@ struct Control final : Component, private AsyncUpdater
         slider.setTitle(name);
         const auto range = defs[key].format((float)slider.limitEdit(slider.getMinimum())) + " – "
                          + defs[key].format((float)slider.limitEdit(slider.getMaximum()));
-        const auto help = isEnabled() ? name + "   " + range + "\n" + tr(*this,u8"双击复位")
+        const auto help = isEnabled() ? name + "   " + range + "\n" + tr(*this,"hint.reset")
                                         + "   " + defs[key].format((float)slider.limitEdit(defs[key].initial))
-                                      : tr(*this,u8"固定频点");
+                                      : tr(*this,"param.fixed");
         slider.setTooltip(help);
         number.setTitle(name);
-        number.setTooltip(name + "   " + range + "\n" + tr(*this,u8"上下拖动数值调节，点击输入"));
+        number.setTooltip(name + "   " + range + "\n" + tr(*this,"hint.editValue"));
         refresh();
     }
     void paint(Graphics& g) override
@@ -343,12 +338,12 @@ struct Choices final : Component
         auto names = StringArray::fromTokens(defs[key].items, "|", "");
         if (key == psyOrder) names = StringArray { "2", "3", "4", "5" };
         if (key == curePreset) names = StringArray { "650 Hz / 9.5 dB", "700 Hz / 6.0 dB", "700 Hz / 4.5 dB" };
-        if (key == diffSide) names = StringArray { String(u8"右声道延迟"),String(u8"左声道延迟") };
-        if (dynamicField(key,filterType)) names = StringArray { String(u8"峰值"),String(u8"低架"),String(u8"高架") };
-        if (key == analogMode) names = StringArray { String(u8"轻柔"),String(u8"经典"),String(u8"浓郁") };
-        if (key == bassMode || key == monoMode) names = StringArray { String(u8"自然"),"Pure Bass+",String(u8"超低音") };
-        if (key == lufsSpeed) names = StringArray { String(u8"慢速"),String(u8"标准"),String(u8"快速") };
-        if (key == clarityMode) names.set(0,u8"自然");
+        if (key == diffSide) names = StringArray { "choice.delayRight","choice.delayLeft" };
+        if (dynamicField(key,filterType)) names = StringArray { "choice.peak","choice.lowShelf","choice.highShelf" };
+        if (key == analogMode) names = StringArray { "choice.light","choice.classic","choice.deep" };
+        if (key == bassMode || key == monoMode) names = StringArray { "choice.natural","Pure Bass+","choice.subwoofer" };
+        if (key == lufsSpeed) names = StringArray { "choice.slow","choice.normal","choice.fast" };
+        if (key == clarityMode) names.set(0,"choice.natural");
         const int offset = key == psyOrder ? 2 : 0;
         for (int i = 0; i < names.size(); ++i)
         {
@@ -441,7 +436,7 @@ struct Card : Component
                 x.refresh();
                 for (auto* item : controls)
                     if (item->key!=strength && item->key!=xLow)
-                        item->setEmphasised(x.slider.getValue()>120,u8"X 低频 ≤ 120 Hz 时仅低音强度生效");
+                        item->setEmphasised(x.slider.getValue()>120,"hint.xLowLimit");
                 repaint();
             };
             control(xLow).slider.onValueChange = update;
@@ -478,8 +473,8 @@ struct Card : Component
         }
         if (ramp)
         {
-            ramp->button.setTitle(tr(*this,u8"防爆音"));
-            ramp->button.setTooltip(tr(*this,u8"启用时淡入一秒"));
+            ramp->button.setTitle(tr(*this,"param.antiPop"));
+            ramp->button.setTooltip(tr(*this,"hint.antiPop"));
         }
         for (auto* value : controls) value->translateControl();
     }
@@ -557,14 +552,14 @@ struct Card : Component
         const float limit = (float)titleRight();
         label(g,title,{(float)titleLeft(),10,limit-titleLeft()-4,38},titleSize(),ink,true,Justification::centredLeft);
         if (key == systemOn && control(xLow).slider.getValue()<=120)
-            label(g,tr(*this,u8"X 低频 ≤ 120 Hz 时仅低音强度生效"),{288,11,359,36},13,muted,false,Justification::centredRight);
-        if (key == psyOn) label(g,tr(*this,u8"阶数"),{10,215,58,36},14,muted,true);
-        if (key == vheOn) label(g,tr(*this,u8"环绕等级"),{16,56,b.getWidth()-32,28},15,muted,true);
+            label(g,tr(*this,"hint.xLowLimit"),{288,11,359,36},13,muted,false,Justification::centredRight);
+        if (key == psyOn) label(g,tr(*this,"param.order"),{10,215,58,36},14,muted,true);
+        if (key == vheOn) label(g,tr(*this,"param.surroundLevel"),{16,56,b.getWidth()-32,28},15,muted,true);
         if (key == ceiling)
         {
             g.setColour(wash(colour));
             g.fillRoundedRectangle(b.getRight()-102,16,84,25,12);
-            label(g,tr(*this,u8"常开"),{b.getRight()-102,16,84,25},14,accentText(colour),true);
+            label(g,tr(*this,"master.alwaysOn"),{b.getRight()-102,16,84,25},14,accentText(colour),true);
         }
         if (key == speakerOn)
             label(g,tr(*this,caption),{62,43,b.getWidth()-85,32},14,muted,false,Justification::centredLeft);

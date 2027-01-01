@@ -65,7 +65,7 @@ struct PlotCard : Card
 {
     PlotCard(State& s,Key k,Icon glyph,Colour c,Key mode)
         : Card(s,k,glyph,c,{},mode),
-          zoom(u8"展开曲线",[c](Graphics& g,Box b,bool over,bool enlarged)
+          zoom("eq.expand",[c](Graphics& g,Box b,bool over,bool enlarged)
           {
               g.setColour(wash(c,over || enlarged ? 0.18f : 0.08f));
               g.fillRoundedRectangle(b.reduced(1),9);
@@ -95,7 +95,7 @@ struct PlotCard : Card
     }
     void updateZoomTitle()
     {
-        const auto title = tr(*this,zoom.getToggleState() ? u8"收起曲线" : u8"展开曲线");
+        const auto title = tr(*this,zoom.getToggleState() ? "eq.collapse" : "eq.expand");
         zoom.setTitle(title);
         zoom.setTooltip(title);
     }
@@ -106,10 +106,10 @@ struct GraphicCard final : PlotCard
 {
     explicit GraphicCard(State& state)
         : PlotCard(state,eqOn,equaliser,pink,eqBands), graph(state),
-          prev(u8"上一频段",arrow(style::previous)), nextBand(u8"下一频段",arrow(style::next)),
-          flat(u8"拉平",smallButton(*this,u8"拉平",colour)),
-          undo(u8"撤销",smallButton(*this,u8"撤销",purple)),
-          redo(u8"重做",smallButton(*this,u8"重做",purple)),
+          prev("eq.previousBand",arrow(style::previous)), nextBand("eq.nextBand",arrow(style::next)),
+          flat("eq.flatten",smallButton(*this,"eq.flatten",colour)),
+          undo("action.undo",smallButton(*this,"action.undo",purple)),
+          redo("action.redo",smallButton(*this,"action.redo",purple)),
           bank(*state.getParameter(defs[eqBands].id),[this](float v)
           {
               number.hideEditor(true);
@@ -166,7 +166,7 @@ struct GraphicCard final : PlotCard
     void refresh()
     {
         if (!number.isBeingEdited()) number.setText(graph.value(graph.selected),dontSendNotification);
-        number.setTitle(graph.frequency(graph.selected)+"  "+tr(*this,u8"增益"));
+        number.setTitle(graph.frequency(graph.selected)+"  "+tr(*this,"param.gain"));
         graph.setDescription(number.getTitle()+"  "+graph.value(graph.selected));
         setAvailable(prev,graph.selected>0);
         setAvailable(nextBand,graph.selected+1<graph.grid.size);
@@ -182,8 +182,8 @@ struct GraphicCard final : PlotCard
         for (auto* b : {&prev,&nextBand,&undo,&redo,&flat}) b->setTitle(tr(*this,b->getName()));
         undo.setTooltip(undo.getTitle()+"   Ctrl+Z");
         redo.setTooltip(redo.getTitle()+"   Ctrl+Y");
-        flat.setTooltip(tr(*this,u8"将当前曲线恢复到 0 dB"));
-        number.setTooltip(tr(*this,u8"上下拖动数值调节，点击输入"));
+        flat.setTooltip(tr(*this,"eq.flattenHint"));
+        number.setTooltip(tr(*this,"hint.editValue"));
         refresh();
     }
     void resized() override
@@ -202,7 +202,7 @@ struct GraphicCard final : PlotCard
     void paint(Graphics& g) override
     {
         Card::paint(g);
-        label(g,tr(*this,u8"段数"),{302,9,64,36},14,muted,true);
+        label(g,tr(*this,"param.bands"),{302,9,64,36},14,muted,true);
         const auto y = (float)prev.getY();
         label(g,graph.frequency(graph.selected),{49,y,87,30},14.5f,ink,true);
         g.setColour(wash(colour));
@@ -254,9 +254,9 @@ struct DynamicCard final : PlotCard
         PlotCard::translateControls();
         for (auto* shape : shapes)
             for (auto* item : shape->items) item->setTitle(tr(*this,item->getName()));
-        plot.setTitle(tr(*this,u8"目标频响"));
-        plot.setTooltip(tr(*this,u8"拖动调节频率和增益，滚轮调节 Q 值或斜率，双击复位频率和增益"));
-        for (auto* item : picker.items) item->setTitle(tr(*this,u8"编辑频段")+" "+item->getName());
+        plot.setTitle(tr(*this,"eq.targetResponse"));
+        plot.setTooltip(tr(*this,"eq.dragHint"));
+        for (auto* item : picker.items) item->setTitle(tr(*this,"band.edit")+" "+item->getName());
     }
     void resized() override
     {
@@ -273,11 +273,11 @@ struct DynamicCard final : PlotCard
     void paint(Graphics& g) override
     {
         Card::paint(g);
-        label(g,tr(*this,u8"段数"),{232,9,67,35},14,muted,true);
-        label(g,tr(*this,u8"编辑频段"),{15,49,91,33},14,muted,true);
+        label(g,tr(*this,"param.bands"),{232,9,67,35},14,muted,true);
+        label(g,tr(*this,"band.edit"),{15,49,91,33},14,muted,true);
         const int left = picker.getX()+picker.items[picker.count-1]->getRight()+9;
         if (left < 326)
-            label(g,tr(*this,u8"目标频响"),{(float)left,49,455.0f-left,33},13,muted,false,Justification::centredLeft);
+            label(g,tr(*this,"eq.targetResponse"),{(float)left,49,455.0f-left,33},13,muted,false,Justification::centredLeft);
     }
     OwnedArray<Choices> shapes;
     FilterPlot plot;

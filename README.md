@@ -125,6 +125,14 @@
 - Analog X 启用或切换模型时，输入声在 15 毫秒内过渡到新音色。差分环绕低通为 0 时关闭滤波。
 - VST2 和 VST3 各自有独立的插件标识。
 
+## 维护界面翻译
+
+简体中文、英语和日语的界面文案分别放在 `Assets/Languages/zh-CN.json`、`en.json` 和 `ja.json`。三个 UTF-8 文件使用相同的键。修改文案时保留键名，新增文案时同步补齐三个文件。效果帮助使用 `help.<参数 ID>`，语言菜单显示各文件中的 `language.name`。
+
+新增语言时，复制一份 JSON 并翻译各项值，再将文件路径追加到 `CMakeLists.txt` 中 `ViPER4HostLanguages` 的 `SOURCES` 末尾。工程按列表顺序保存语言编号，请保留已有文件的顺序。
+
+构建时会把语言文件嵌入独立版、VST2 和 VST3，修改后重新构建即可。缺少翻译时先回退到简体中文，未收录的频率、型号等标签按原样显示。处理器测试会检查各语言的键、参数标签和效果帮助。
+
 ## 从源码构建
 
 需要 Git、CMake 3.22 或更新版本、Ninja、支持 C++20 的 MSVC x64 工具链与 Windows SDK。已在 Visual Studio Build Tools 2026 和 CMake 4.0 上验证。

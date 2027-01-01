@@ -1,4 +1,5 @@
 #include "Parameters.h"
+#include "Language.h"
 
 namespace viperhost
 {
@@ -22,8 +23,9 @@ std::optional<float> parseValue(Key key, juce::String text, InputRange range)
 {
     const auto& d = defs[key];
     text = text.trim().replaceCharacter(',', '.').replaceCharacter(0x2212, '-').replaceCharacter(0xff1a, ':');
-    if (key == diffLP && (text.equalsIgnoreCase("off") || text == juce::String(u8"关闭") || text == juce::String(u8"オフ")))
-        return 0.0f;
+    if (key == diffLP)
+        for (int language=0; language<style::languageCount; ++language)
+            if (text.equalsIgnoreCase(style::translate(language,"state.off"))) return 0.0f;
 
     float scale = 1.0f;
     if (key == pan && (text.startsWithIgnoreCase("L") || text.startsWithIgnoreCase("R")))

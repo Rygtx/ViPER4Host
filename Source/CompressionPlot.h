@@ -47,7 +47,7 @@ struct CompressionPlot final : Component, SettableTooltipClient
         const auto b = plot();
         g.setColour(wash(pink,0.045f));
         g.fillRoundedRectangle(getLocalBounds().toFloat(),12);
-        label(g,tr(*this,automatic ? u8"自动拐点 · 拖动阈值" : u8"输入与输出 · 补偿前"),
+        label(g,tr(*this,automatic ? "compressor.autoKneeHint" : "compressor.transfer"),
               {8,3,(float)getWidth()-16,25},14,ink,true);
         for (int db : {-48,-36,-24,-12,0})
         {

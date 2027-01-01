@@ -51,20 +51,20 @@ struct CompressionCard final : Card
             const bool attack = active(fetAttackAuto), release = active(fetReleaseAuto);
             // Keep inactive settings editable so they can be prepared before switching.
             control(ids.ratio).setEmphasised(!linked && !knee,
-                knee ? u8"关闭自动拐点后生效" : u8"开启独立压缩比后生效");
-            control(ids.field(fetSlope)).setEmphasised(!knee,u8"关闭自动拐点后生效");
-            control(ids.attack).setEmphasised(!attack,u8"关闭自动启动后生效");
-            control(ids.release).setEmphasised(!release,u8"关闭自动释放后生效");
-            control(ids.field(fetKnee)).setEmphasised(!knee,u8"关闭自动拐点后生效");
-            control(ids.field(fetGain)).setEmphasised(!gain,u8"关闭自动补偿后生效");
-            control(ids.field(fetKneeMulti)).setEmphasised(knee,u8"开启自动拐点后生效");
-            control(ids.field(fetMaxAttack)).setEmphasised(attack,u8"开启自动启动后生效");
-            control(ids.field(fetMaxRelease)).setEmphasised(release,u8"开启自动释放后生效");
-            control(ids.field(fetCrest)).setEmphasised(attack || release,u8"开启自动启动或自动释放后生效");
-            control(ids.field(fetAdapt)).setEmphasised(gain || knee,u8"开启自动补偿或自动拐点后生效");
+                knee ? "requires.manualKnee" : "requires.independentRatios");
+            control(ids.field(fetSlope)).setEmphasised(!knee,"requires.manualKnee");
+            control(ids.attack).setEmphasised(!attack,"requires.manualAttack");
+            control(ids.release).setEmphasised(!release,"requires.manualRelease");
+            control(ids.field(fetKnee)).setEmphasised(!knee,"requires.manualKnee");
+            control(ids.field(fetGain)).setEmphasised(!gain,"requires.manualGain");
+            control(ids.field(fetKneeMulti)).setEmphasised(knee,"requires.autoKnee");
+            control(ids.field(fetMaxAttack)).setEmphasised(attack,"requires.autoAttack");
+            control(ids.field(fetMaxRelease)).setEmphasised(release,"requires.autoRelease");
+            control(ids.field(fetCrest)).setEmphasised(attack || release,"requires.autoAttackOrRelease");
+            control(ids.field(fetAdapt)).setEmphasised(gain || knee,"requires.autoGainOrKnee");
             switches[0]->setEmphasised(!linked && !knee,
-                knee ? u8"关闭自动拐点后生效" : u8"开启独立压缩比后生效");
-            switches[5]->setEmphasised(gain,u8"开启自动补偿后生效");
+                knee ? "requires.manualKnee" : "requires.independentRatios");
+            switches[5]->setEmphasised(gain,"requires.autoGain");
             repaint();
         }));
     }
@@ -109,8 +109,8 @@ struct CompressionCard final : Card
         Card::translateControls();
         if (graph)
         {
-            graph->setTitle(tr(*this,u8"输入与输出 · 补偿前"));
-            graph->setTooltip(tr(*this,u8"输入与输出 · 补偿前"));
+            graph->setTitle(tr(*this,"compressor.transfer"));
+            graph->setTooltip(tr(*this,"compressor.transfer"));
         }
         for (auto* sw : switches)
         {
@@ -123,7 +123,7 @@ struct CompressionCard final : Card
     void paint(Graphics& g) override
     {
         Card::paint(g);
-        if (band<0) label(g,tr(*this,u8"浅色项在当前模式下不生效"),{342,10,304,35},13,muted,false,Justification::centredRight);
+        if (band<0) label(g,tr(*this,"hint.inactive"),{342,10,304,35},13,muted,false,Justification::centredRight);
         g.setColour(wash(colour,0.055f));
         g.fillRoundedRectangle(11,(float)switches[0]->getY(),710,32,10);
         g.setColour(wash(colour,0.18f));
@@ -167,7 +167,7 @@ struct SplitCard final : Card
           }),
           separate(*state.getParameter(defs[independentRatios].id),[this](float v)
           {
-              control(triRatio).setEmphasised(v<=0.5f,u8"关闭独立压缩比后生效");
+              control(triRatio).setEmphasised(v<=0.5f,"requires.linkedRatios");
           })
     {
         headerLimit = 209;
@@ -184,7 +184,7 @@ struct SplitCard final : Card
         picker.isOn = [this](int i){ return bands[bandIndex(picker.count,i)]->toggle->button.getToggleState(); };
         picker.describe = [this](int i)
         {
-            const String names[] {u8"低频",u8"中低频",u8"中频",u8"中高频",u8"高频"};
+            const String names[] {"band.low","band.lowMid","band.mid","band.highMid","band.high"};
             return String(i+1)+"  "+tr(*this,names[bandIndex(picker.count,i)]);
         };
         graph.pick = [this](int i) { picker.select(i); };
@@ -217,11 +217,11 @@ struct SplitCard final : Card
     {
         Card::translateControls();
         for (auto* c : bands) c->translateControls();
-        for (auto* item : picker.items) item->setTitle(tr(*this,u8"编辑频段")+" "+item->getName());
-        independent.button.setTitle(tr(*this,u8"独立压缩比"));
-        independent.button.setTooltip(tr(*this,u8"关闭时各段共用压缩比"));
+        for (auto* item : picker.items) item->setTitle(tr(*this,"band.edit")+" "+item->getName());
+        independent.button.setTitle(tr(*this,"param.independentRatios"));
+        independent.button.setTooltip(tr(*this,"hint.linkedRatios"));
         graph.setTitle(tr(*this,titleOf(triOn)));
-        graph.setTooltip(tr(*this,u8"拖动分界调分频，点击色块编辑该段"));
+        graph.setTooltip(tr(*this,"hint.crossover"));
     }
     void resized() override
     {
@@ -248,7 +248,7 @@ struct SplitCard final : Card
         g.reduceClipRegion(0,0,getWidth(),bandTop-3);
         paintSurface(g,{1,1,730,bandTop-13});
         label(g,tr(*this,titleOf(triOn)),{62,10,145,35},18,ink,true,Justification::centredLeft);
-        label(g,tr(*this,u8"段数"),{207,9,69,35},14,muted,true);
+        label(g,tr(*this,"param.bands"),{207,9,69,35},14,muted,true);
     }
     void finishEdit() override
     {

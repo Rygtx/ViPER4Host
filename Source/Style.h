@@ -273,8 +273,8 @@ inline int localeOf(const Component& c)
     return 0;
 }
 
-inline String tr(const Component& c,const String& text)
+inline String tr(const Component& c,const String& key)
 {
-    return translate(localeOf(c),text);
+    return translate(localeOf(c),key);
 }
 }

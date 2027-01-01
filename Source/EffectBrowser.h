@@ -60,21 +60,21 @@ struct EffectBrowser final : Component
         }
         String hint() const
         {
-            if (status==Status::missing) return u8"尚未载入文件，当前直通";
-            if (status==Status::wrongRate) return u8"采样率不匹配，当前直通";
+            if (status==Status::missing) return "file.missing";
+            if (status==Status::wrongRate) return "file.rateMismatch";
             return effectHelp(card.key);
         }
         void translateControl()
         {
             jump.setTitle(tr(jump,titleOf(card.key)));
             jump.setTooltip(tr(jump,hint()));
-            const auto state = status==Status::fixed ? u8"常开" : blocked() ? u8"当前直通"
-                             : status==Status::on ? u8"已开启" : u8"关闭";
+            const auto state = status==Status::fixed ? "master.alwaysOn" : blocked() ? "overview.unavailable"
+                             : status==Status::on ? "overview.enabled" : "state.off";
             jump.setDescription(tr(jump,state) + "  " + jump.getTooltip());
         }
     };
 
-    EffectBrowser() : launch(u8"效果总览",[this](Graphics& g,Box b,bool over,bool selected)
+    EffectBrowser() : launch("overview.title",[this](Graphics& g,Box b,bool over,bool selected)
     {
         const auto accent = blocked ? Colour(0xffad5227) : accentText(purple);
         plate(g,b.reduced(1.5f),13,wash(purple,over || selected ? 0.14f : 0.065f),
@@ -155,10 +155,10 @@ struct EffectBrowser final : Component
         {
             count = total;
             blocked = warnings;
-            launch.setTitle(tr(launch,u8"效果总览"));
-            launch.setTooltip(tr(launch,u8"已开启")+"  "+String(total)
-                +(warnings ? "    "+tr(launch,u8"当前直通")+"  "+String(warnings) : String())
-                +"\n"+tr(launch,u8"点选模块定位，Esc 返回。实心点表示已开启，叹号表示该模块直通"));
+            launch.setTitle(tr(launch,"overview.title"));
+            launch.setTooltip(tr(launch,"overview.enabled")+"  "+String(total)
+                +(warnings ? "    "+tr(launch,"overview.unavailable")+"  "+String(warnings) : String())
+                +"\n"+tr(launch,"overview.navigation"));
             launch.setDescription(launch.getTooltip());
             launch.repaint();
         }

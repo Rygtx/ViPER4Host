@@ -1,59 +1,59 @@
-// ID, host name, display name, then range / choices and default (in display units).
+// ID, host name, translation key or frequency, then range / choices and default (in display units).
 // See Defaults.md for the app values, DSP conversions and audition tests.
-SWITCH(bypass, "Bypass", "旁路")
-KNOB(mix, "Mix", "干湿比", 0, 100, 1, 100, "%")
-KNOB(output, "Output", "输出增益", -36, 6, 0.1f, 0, " dB")
+SWITCH(bypass, "Bypass", "master.bypass")
+KNOB(mix, "Mix", "param.dryWet", 0, 100, 1, 100, "%")
+KNOB(output, "Output", "param.outputGain", -36, 6, 0.1f, 0, " dB")
 
-SWITCH(bassOn, "ViPER Bass", "低音增强")
-CHOICE(bassMode, "Bass Mode", "模式", "Natural|Pure Bass+|Subwoofer", 0)
-KNOB(bassFreq, "Bass Frequency", "频率", 15, 150, 1, 60, " Hz")
-KNOB(bassGain, "Bass Amount", "强度", 0.5f, 10, 0.1f, 0.5f, "x")
-SWITCH(clarityOn, "ViPER Clarity", "清晰度")
-CHOICE(clarityMode, "Clarity Mode", "模式", "Natural|Ozone|XHiFi", 0)
-KNOB(clarityGain, "Clarity Amount", "清晰度", 0, 4.5f, 0.05f, 0.5f, "x")
-SWITCH(tubeOn, "Tube Simulator", "电子管")
-CHOICE(tubeType, "Tube Model", "管型", "12AX7|12AU7|6N1P", 0)
-KNOB(tubeDrive, "Tube Drive", "驱动", 0, 100, 1, 50, "%")
-KNOB(tubeMix, "Tube Mix", "混合", 0, 100, 1, 30, "%")
-SWITCH(reverbOn, "Reverb", "混响")
+SWITCH(bassOn, "ViPER Bass", "effect.bassOn")
+CHOICE(bassMode, "Bass Mode", "param.mode", "Natural|Pure Bass+|Subwoofer", 0)
+KNOB(bassFreq, "Bass Frequency", "param.frequency", 15, 150, 1, 60, " Hz")
+KNOB(bassGain, "Bass Amount", "param.amount", 0.5f, 10, 0.1f, 0.5f, "x")
+SWITCH(clarityOn, "ViPER Clarity", "effect.clarityOn")
+CHOICE(clarityMode, "Clarity Mode", "param.mode", "Natural|Ozone|XHiFi", 0)
+KNOB(clarityGain, "Clarity Amount", "effect.clarityOn", 0, 4.5f, 0.05f, 0.5f, "x")
+SWITCH(tubeOn, "Tube Simulator", "effect.tubeOn")
+CHOICE(tubeType, "Tube Model", "param.tubeType", "12AX7|12AU7|6N1P", 0)
+KNOB(tubeDrive, "Tube Drive", "param.drive", 0, 100, 1, 50, "%")
+KNOB(tubeMix, "Tube Mix", "param.mix", 0, 100, 1, 30, "%")
+SWITCH(reverbOn, "Reverb", "effect.reverbOn")
 // CRevModel's active settings (0.167 wet, rounded to 1% steps) with the
 // Reverberation wrapper's unity dry path. The wrapper starts with no wet signal.
-KNOB(room, "Reverb Room Size", "房间", 0, 100, 1, 50, "%")
-KNOB(damp, "Reverb Damping", "阻尼", 0, 100, 1, 50, "%")
-KNOB(width, "Reverb Width", "宽度", 0, 100, 1, 100, "%")
-KNOB(wet, "Reverb Wet", "湿声", 0, 100, 1, 17, "%")
+KNOB(room, "Reverb Room Size", "param.room", 0, 100, 1, 50, "%")
+KNOB(damp, "Reverb Damping", "param.damping", 0, 100, 1, 50, "%")
+KNOB(width, "Reverb Width", "param.width", 0, 100, 1, 100, "%")
+KNOB(wet, "Reverb Wet", "param.wet", 0, 100, 1, 17, "%")
 
-SWITCH(monoOn, "Mono Bass", "单声道低音")
-KNOB(monoFreq, "Mono Bass Frequency", "频率", 15, 150, 1, 60, " Hz")
-KNOB(monoGain, "Mono Bass Gain", "强度", 0.5f, 10, 0.1f, 0.5f, "x")
-SWITCH(psyOn, "Psychoacoustic Bass", "心理声学低音")
-KNOB(psyCut, "Harmonic Cutoff", "截止", 60, 150, 1, 80, " Hz")
-KNOB(psyIntensity, "Harmonic Intensity", "强度", 0, 100, 1, 50, "%")
-KNOB(psyOrder, "Harmonic Order", "阶数", 2, 5, 1, 3, "")
-KNOB(psyOriginal, "Original Bass", "原声", 0, 100, 1, 100, "%")
-SWITCH(spectrumOn, "Spectrum Extension", "频谱扩展")
-KNOB(spectrumFreq, "Spectrum Reference", "参考频率", 2200, 8200, 10, 7600, " Hz")
-KNOB(exciter, "Harmonic Exciter", "激励", 0, 6, 0.1f, 1, "x")
-SWITCH(analogOn, "Analog X", "模拟音色")
-CHOICE(analogMode, "Analog Model", "模型", "Light|Classic|Deep", 0)
+SWITCH(monoOn, "Mono Bass", "effect.monoOn")
+KNOB(monoFreq, "Mono Bass Frequency", "param.frequency", 15, 150, 1, 60, " Hz")
+KNOB(monoGain, "Mono Bass Gain", "param.amount", 0.5f, 10, 0.1f, 0.5f, "x")
+SWITCH(psyOn, "Psychoacoustic Bass", "effect.psyOn")
+KNOB(psyCut, "Harmonic Cutoff", "param.cutoff", 60, 150, 1, 80, " Hz")
+KNOB(psyIntensity, "Harmonic Intensity", "param.amount", 0, 100, 1, 50, "%")
+KNOB(psyOrder, "Harmonic Order", "param.order", 2, 5, 1, 3, "")
+KNOB(psyOriginal, "Original Bass", "param.original", 0, 100, 1, 100, "%")
+SWITCH(spectrumOn, "Spectrum Extension", "effect.spectrumOn")
+KNOB(spectrumFreq, "Spectrum Reference", "param.reference", 2200, 8200, 10, 7600, " Hz")
+KNOB(exciter, "Harmonic Exciter", "param.exciter", 0, 6, 0.1f, 1, "x")
+SWITCH(analogOn, "Analog X", "effect.analogOn")
+CHOICE(analogMode, "Analog Model", "param.model", "Light|Classic|Deep", 0)
 
-SWITCH(fieldOn, "Field Surround", "声场环绕")
-KNOB(widen, "Field Widening", "展宽", 0, 8, 0.1f, 0, "x")
-KNOB(centre, "Field Centre", "中央", 1, 2, 0.01f, 1, "x")
-KNOB(depth, "Field Depth", "纵深", 200, 950, 10, 200, "")
-SWITCH(diffOn, "Differential Surround", "差分环绕")
-CHOICE(diffSide, "Delayed Channel", "延迟声道", "Right|Left", 0)
-KNOB(delayMs, "Differential Delay", "延迟", 1, 20, 0.1f, 5, " ms")
-KNOB(diffWet, "Differential Wet", "混合", 0, 100, 1, 100, "%")
-KNOB(diffLP, "Differential Lowpass", "低通", 0, 20000, 100, 0, " Hz")
-SWITCH(imageOn, "Stereo Imager", "立体声宽度")
-KNOB(lowWidth, "Low Width", "低频", 0, 200, 1, 100, "%")
-KNOB(midWidth, "Mid Width", "中频", 0, 200, 1, 100, "%")
-KNOB(highWidth, "High Width", "高频", 0, 200, 1, 100, "%")
-SWITCH(cureOn, "Cure Crossfeed", "耳机串音")
-CHOICE(curePreset, "Cure Crossfeed Mode", "串音模式", "650 / 95|700 / 60|700 / 45", 0)
+SWITCH(fieldOn, "Field Surround", "effect.fieldOn")
+KNOB(widen, "Field Widening", "param.widening", 0, 8, 0.1f, 0, "x")
+KNOB(centre, "Field Centre", "param.centre", 1, 2, 0.01f, 1, "x")
+KNOB(depth, "Field Depth", "param.depth", 200, 950, 10, 200, "")
+SWITCH(diffOn, "Differential Surround", "effect.diffOn")
+CHOICE(diffSide, "Delayed Channel", "param.delayedChannel", "Right|Left", 0)
+KNOB(delayMs, "Differential Delay", "param.delay", 1, 20, 0.1f, 5, " ms")
+KNOB(diffWet, "Differential Wet", "param.mix", 0, 100, 1, 100, "%")
+KNOB(diffLP, "Differential Lowpass", "param.lowPass", 0, 20000, 100, 0, " Hz")
+SWITCH(imageOn, "Stereo Imager", "effect.imageOn")
+KNOB(lowWidth, "Low Width", "band.low", 0, 200, 1, 100, "%")
+KNOB(midWidth, "Mid Width", "band.mid", 0, 200, 1, 100, "%")
+KNOB(highWidth, "High Width", "band.high", 0, 200, 1, 100, "%")
+SWITCH(cureOn, "Cure Crossfeed", "effect.cureOn")
+CHOICE(curePreset, "Cure Crossfeed Mode", "param.crossfeedMode", "650 / 95|700 / 60|700 / 45", 0)
 
-SWITCH(eqOn, "Graphic EQ", "图形均衡器")
+SWITCH(eqOn, "Graphic EQ", "effect.eqOn")
 KNOB(eq31, "EQ 31 Hz", "31", -12, 12, 0.1f, 0, " dB")
 KNOB(eq62, "EQ 62 Hz", "62", -12, 12, 0.1f, 0, " dB")
 KNOB(eq125, "EQ 125 Hz", "125", -12, 12, 0.1f, 0, " dB")
@@ -64,68 +64,68 @@ KNOB(eq2k, "EQ 2 kHz", "2k", -12, 12, 0.1f, 0, " dB")
 KNOB(eq4k, "EQ 4 kHz", "4k", -12, 12, 0.1f, 0, " dB")
 KNOB(eq8k, "EQ 8 kHz", "8k", -12, 12, 0.1f, 0, " dB")
 KNOB(eq16k, "EQ 16 kHz", "16k", -12, 12, 0.1f, 0, " dB")
-SWITCH(dynamicEqOn, "Dynamic EQ", "动态均衡")
+SWITCH(dynamicEqOn, "Dynamic EQ", "effect.dynamicEqOn")
 // Both apps start at 60/150/400 Hz, then double the previous frequency.
 // Leave room for a tenth handle instead of landing on 20 kHz twice.
 #define DYNAMIC_BAND(id, name, hz, q) \
-    CHOICE(id##Type, name " Shape", "类型", "Peak|Low shelf|High shelf", 0) \
-    KNOB(id##Freq, name " Frequency", "频率", 20, 20000, 1, hz, " Hz") \
-    KNOB(id##Q, name " Q", "Q 值", 0.5f, 8, 0.1f, q, "") \
-    KNOB(id##Gain, name " Gain", "增益", -12, 12, 0.1f, 0, " dB") \
-    KNOB(id##Threshold, name " Threshold", "阈值", -80, 0, 1, -20, " dB") \
-    KNOB(id##Attack, name " Attack", "启动", 1, 100, 1, 10, " ms") \
-    KNOB(id##Release, name " Release", "释放", 10, 500, 1, 100, " ms")
+    CHOICE(id##Type, name " Shape", "param.type", "Peak|Low shelf|High shelf", 0) \
+    KNOB(id##Freq, name " Frequency", "param.frequency", 20, 20000, 1, hz, " Hz") \
+    KNOB(id##Q, name " Q", "param.q", 0.5f, 8, 0.1f, q, "") \
+    KNOB(id##Gain, name " Gain", "param.gain", -12, 12, 0.1f, 0, " dB") \
+    KNOB(id##Threshold, name " Threshold", "param.threshold", -80, 0, 1, -20, " dB") \
+    KNOB(id##Attack, name " Attack", "param.attack", 1, 100, 1, 10, " ms") \
+    KNOB(id##Release, name " Release", "param.release", 10, 500, 1, 100, " ms")
 DYNAMIC_BAND(filter, "Dynamic EQ", 60, 1)
 
-SWITCH(fetOn, "FET Compressor", "FET 压缩")
-KNOB(fetThreshold, "FET Threshold", "阈值", -48, 0, 1, -18, " dB")
-KNOB(fetRatio, "FET Ratio", "压缩比", 1, 20, 0.1f, 3, ":1")
-KNOB(fetAttack, "FET Attack", "启动", 1, 100, 1, 20, " ms")
-KNOB(fetRelease, "FET Release", "释放", 5, 500, 1, 50, " ms")
-SWITCH(triOn, "Multiband Compressor", "多段压缩")
-KNOB(lowThreshold, "Low Threshold", "低频阈值", -48, 0, 1, -18, " dB")
-KNOB(midThreshold, "Mid Threshold", "中频阈值", -48, 0, 1, -18, " dB")
-KNOB(highThreshold, "High Threshold", "高频阈值", -48, 0, 1, -18, " dB")
-KNOB(triRatio, "Band Ratio", "压缩比", 1, 20, 0.1f, 2, ":1")
-SWITCH(playOn, "Playback Gain", "回放增益")
-KNOB(playStrength, "Playback Strength", "强度", 0.5f, 3, 0.1f, 1, "x")
-KNOB(playMax, "Maximum Playback Gain", "最大增益", 1, 10, 0.1f, 2, "x")
-KNOB(playLevel, "Playback Level", "目标电平", 30, 100, 1, 100, "%")
-SWITCH(lufsOn, "LUFS Targeting", "响度控制")
-KNOB(target, "Target LUFS", "目标响度", -24, -8, 1, -14, " LUFS")
-KNOB(maxGain, "LUFS Max Gain", "最大增益", 0, 12, 0.5f, 6, " dB")
+SWITCH(fetOn, "FET Compressor", "effect.fetOn")
+KNOB(fetThreshold, "FET Threshold", "param.threshold", -48, 0, 1, -18, " dB")
+KNOB(fetRatio, "FET Ratio", "param.ratio", 1, 20, 0.1f, 3, ":1")
+KNOB(fetAttack, "FET Attack", "param.attack", 1, 100, 1, 20, " ms")
+KNOB(fetRelease, "FET Release", "param.release", 5, 500, 1, 50, " ms")
+SWITCH(triOn, "Multiband Compressor", "effect.triOn")
+KNOB(lowThreshold, "Low Threshold", "param.lowThreshold", -48, 0, 1, -18, " dB")
+KNOB(midThreshold, "Mid Threshold", "param.midThreshold", -48, 0, 1, -18, " dB")
+KNOB(highThreshold, "High Threshold", "param.highThreshold", -48, 0, 1, -18, " dB")
+KNOB(triRatio, "Band Ratio", "param.ratio", 1, 20, 0.1f, 2, ":1")
+SWITCH(playOn, "Playback Gain", "effect.playOn")
+KNOB(playStrength, "Playback Strength", "param.amount", 0.5f, 3, 0.1f, 1, "x")
+KNOB(playMax, "Maximum Playback Gain", "param.maxGain", 1, 10, 0.1f, 2, "x")
+KNOB(playLevel, "Playback Level", "param.targetLevel", 30, 100, 1, 100, "%")
+SWITCH(lufsOn, "LUFS Targeting", "effect.lufsOn")
+KNOB(target, "Target LUFS", "param.targetLoudness", -24, -8, 1, -14, " LUFS")
+KNOB(maxGain, "LUFS Max Gain", "param.maxGain", 0, 12, 0.5f, 6, " dB")
 
-SWITCH(systemOn, "Dynamic System", "动态低音")
+SWITCH(systemOn, "Dynamic System", "effect.systemOn")
 // Use the full crossover path (X low > 120). Unity side gains cancel both
 // Y filters. Strength is mapped to 1 + 20 * strength by DynamicBass.
-KNOB(strength, "Dynamic Bass Strength", "低音强度", 0, 100, 1, 3, "%")
-KNOB(sideLow, "Dynamic Low Side", "低频侧增益", 0, 100, 1, 90, "%")
-KNOB(sideHigh, "Dynamic High Side", "高频侧增益", 0, 100, 1, 90, "%")
-SWITCH(speakerOn, "Speaker Correction", "扬声器校正")
-SWITCH(channelOn, "Channel Balance", "声道平衡")
-KNOB(leftGain, "Left Gain", "左声道", -36, 6, 0.1f, 0, " dB")
-KNOB(pan, "Balance", "平衡", -100, 100, 1, 0, "%")
-KNOB(rightGain, "Right Gain", "右声道", -36, 6, 0.1f, 0, " dB")
-KNOB(ceiling, "Limiter Ceiling", "限幅上限", -10, 0, 0.1f, 0, " dB")
+KNOB(strength, "Dynamic Bass Strength", "param.bassStrength", 0, 100, 1, 3, "%")
+KNOB(sideLow, "Dynamic Low Side", "param.lowSide", 0, 100, 1, 90, "%")
+KNOB(sideHigh, "Dynamic High Side", "param.highSide", 0, 100, 1, 90, "%")
+SWITCH(speakerOn, "Speaker Correction", "effect.speakerOn")
+SWITCH(channelOn, "Channel Balance", "effect.channelOn")
+KNOB(leftGain, "Left Gain", "param.left", -36, 6, 0.1f, 0, " dB")
+KNOB(pan, "Balance", "param.balance", -100, 100, 1, 0, "%")
+KNOB(rightGain, "Right Gain", "param.right", -36, 6, 0.1f, 0, " dB")
+KNOB(ceiling, "Limiter Ceiling", "effect.ceiling", -10, 0, 0.1f, 0, " dB")
 
-SWITCH(bassAntiPop, "Bass Anti-pop", "防爆音")
-CHOICE(monoMode, "Mono Bass Mode", "模式", "Natural|Pure Bass+|Subwoofer", 0)
-SWITCH(monoAntiPop, "Mono Bass Anti-pop", "防爆音")
-KNOB(reverbDry, "Reverb Dry", "干声", 0, 100, 1, 50, "%")
-KNOB(imageLow, "Imager Low Crossover", "低分频", 80, 400, 1, 200, " Hz")
-KNOB(imageHigh, "Imager High Crossover", "高分频", 2000, 8000, 1, 4000, " Hz")
-CHOICE(lufsSpeed, "LUFS Speed", "速度", "Slow|Normal|Fast", 1)
-KNOB(xLow, "Dynamic X Low", "X 低频", 0, 2400, 1, 500, " Hz")
-KNOB(yLow, "Dynamic Y Low", "Y 低频", 0, 200, 1, 40, " Hz")
-KNOB(yHigh, "Dynamic Y High", "Y 高频", 0, 300, 1, 80, " Hz")
-SWITCH(vheOn, "Headphone Surround", "耳机环绕")
-CHOICE(vheLevel, "Headphone Surround Level", "等级", "0|1|2|3|4", 0)
-SWITCH(irOn, "Convolver", "卷积")
-KNOB(irCross, "Convolver Cross Channel", "交叉混合", 0, 100, 1, 0, "%")
-SWITCH(ddcOn, "ViPER DDC", "耳机校正")
+SWITCH(bassAntiPop, "Bass Anti-pop", "param.antiPop")
+CHOICE(monoMode, "Mono Bass Mode", "param.mode", "Natural|Pure Bass+|Subwoofer", 0)
+SWITCH(monoAntiPop, "Mono Bass Anti-pop", "param.antiPop")
+KNOB(reverbDry, "Reverb Dry", "param.dry", 0, 100, 1, 50, "%")
+KNOB(imageLow, "Imager Low Crossover", "param.lowSplit", 80, 400, 1, 200, " Hz")
+KNOB(imageHigh, "Imager High Crossover", "param.highSplit", 2000, 8000, 1, 4000, " Hz")
+CHOICE(lufsSpeed, "LUFS Speed", "param.speed", "Slow|Normal|Fast", 1)
+KNOB(xLow, "Dynamic X Low", "param.xLow", 0, 2400, 1, 500, " Hz")
+KNOB(yLow, "Dynamic Y Low", "param.yLow", 0, 200, 1, 40, " Hz")
+KNOB(yHigh, "Dynamic Y High", "param.yHigh", 0, 300, 1, 80, " Hz")
+SWITCH(vheOn, "Headphone Surround", "effect.vheOn")
+CHOICE(vheLevel, "Headphone Surround Level", "param.level", "0|1|2|3|4", 0)
+SWITCH(irOn, "Convolver", "effect.irOn")
+KNOB(irCross, "Convolver Cross Channel", "param.crossMix", 0, 100, 1, 0, "%")
+SWITCH(ddcOn, "ViPER DDC", "effect.ddcOn")
 
 // These are different frequency grids, so each gets its own automation bank.
-CHOICE(eqBands, "Graphic EQ Bands", "段数", "10|15|25|31", 0)
+CHOICE(eqBands, "Graphic EQ Bands", "param.bands", "10|15|25|31", 0)
 #define EQ_BAND(id, bank, hz, label) KNOB(id, "EQ " #bank " / " #hz " Hz", label, -12, 12, 0.1f, 0, " dB")
 EQ_BAND(eq15_1, 15, 25, "25")
 EQ_BAND(eq15_2, 15, 40, "40")
@@ -203,7 +203,7 @@ EQ_BAND(eq31_31, 31, 20000, "20k")
 
 #undef EQ_BAND
 
-CHOICE(dynamicBands, "Dynamic EQ Bands", "段数", "1|2|3|4|5|6|7|8|9|10", 2)
+CHOICE(dynamicBands, "Dynamic EQ Bands", "param.bands", "1|2|3|4|5|6|7|8|9|10", 2)
 DYNAMIC_BAND(dyn2, "Dyn 2", 150, 1)
 DYNAMIC_BAND(dyn3, "Dyn 3", 400, 1.5f)
 DYNAMIC_BAND(dyn4, "Dyn 4", 800, 1)
@@ -215,40 +215,40 @@ DYNAMIC_BAND(dyn9, "Dyn 9", 16000, 1)
 DYNAMIC_BAND(dyn10, "Dyn 10", 20000, 1)
 #undef DYNAMIC_BAND
 
-CHOICE(multiBands, "Compressor Bands", "段数", "3|5", 0)
-SWITCH(independentRatios, "Independent Ratios", "独立压缩比")
-KNOB(split3a, "3 Band Crossover 1", "分频 1", 20, 19999, 1, 200, " Hz")
-KNOB(split3b, "3 Band Crossover 2", "分频 2", 21, 20000, 1, 4000, " Hz")
-KNOB(split5a, "5 Band Crossover 1", "分频 1", 20, 19997, 1, 120, " Hz")
-KNOB(split5b, "5 Band Crossover 2", "分频 2", 21, 19998, 1, 500, " Hz")
-KNOB(split5c, "5 Band Crossover 3", "分频 3", 22, 19999, 1, 4000, " Hz")
-KNOB(split5d, "5 Band Crossover 4", "分频 4", 23, 20000, 1, 8000, " Hz")
-KNOB(lowMidThreshold, "Low Mid Threshold", "中低阈值", -48, 0, 1, -18, " dB")
-KNOB(highMidThreshold, "High Mid Threshold", "中高阈值", -48, 0, 1, -18, " dB")
+CHOICE(multiBands, "Compressor Bands", "param.bands", "3|5", 0)
+SWITCH(independentRatios, "Independent Ratios", "param.independentRatios")
+KNOB(split3a, "3 Band Crossover 1", "param.split1", 20, 19999, 1, 200, " Hz")
+KNOB(split3b, "3 Band Crossover 2", "param.split2", 21, 20000, 1, 4000, " Hz")
+KNOB(split5a, "5 Band Crossover 1", "param.split1", 20, 19997, 1, 120, " Hz")
+KNOB(split5b, "5 Band Crossover 2", "param.split2", 21, 19998, 1, 500, " Hz")
+KNOB(split5c, "5 Band Crossover 3", "param.split3", 22, 19999, 1, 4000, " Hz")
+KNOB(split5d, "5 Band Crossover 4", "param.split4", 23, 20000, 1, 8000, " Hz")
+KNOB(lowMidThreshold, "Low Mid Threshold", "param.lowMidThreshold", -48, 0, 1, -18, " dB")
+KNOB(highMidThreshold, "High Mid Threshold", "param.highMidThreshold", -48, 0, 1, -18, " dB")
 
 // Auto knee ignores the ratio, and auto makeup can raise quiet passages.
 // Keep both manual. Match the raw ratio to 1/R - 1 at the initial R.
 #define COMP_OPTIONS(id, name, slope, maxAttack, maxRelease) \
-    KNOB(id##Knee, name " Knee", "拐点宽度", 0, 12, 0.1f, 0, " dB") \
-    SWITCH(id##KneeAuto, name " Auto Knee", "自动拐点") \
-    KNOB(id##Gain, name " Makeup", "补偿增益", 0, 24, 0.1f, 0, " dB") \
-    SWITCH(id##GainAuto, name " Auto Makeup", "自动补偿") \
-    SWITCH(id##AttackAuto, name " Auto Attack", "自动启动") \
-    SWITCH(id##ReleaseAuto, name " Auto Release", "自动释放") \
-    KNOB(id##KneeMulti, name " Knee Multiplier", "拐点倍率", 0, 4, 0.1f, 2, "x") \
-    KNOB(id##MaxAttack, name " Max Attack", "最大启动", 1, 100, 1, maxAttack, " ms") \
-    KNOB(id##MaxRelease, name " Max Release", "最大释放", 5, 500, 1, maxRelease, " ms") \
-    KNOB(id##Crest, name " Crest", "峰均时间", 5, 300, 1, 100, " ms") \
-    KNOB(id##Adapt, name " Adapt", "自适应", 1, 16, 0.1f, 2, " s") \
-    SWITCH(id##NoClip, name " No Clip", "防削波") \
-    SWITCH(id##Raw, name " Raw Ratio Mode", "原始比率") \
-    KNOB(id##Slope, name " Raw Ratio", "比率系数", -2, 0, 0.01f, slope, "")
+    KNOB(id##Knee, name " Knee", "param.knee", 0, 12, 0.1f, 0, " dB") \
+    SWITCH(id##KneeAuto, name " Auto Knee", "param.autoKnee") \
+    KNOB(id##Gain, name " Makeup", "param.makeup", 0, 24, 0.1f, 0, " dB") \
+    SWITCH(id##GainAuto, name " Auto Makeup", "param.autoGain") \
+    SWITCH(id##AttackAuto, name " Auto Attack", "param.autoAttack") \
+    SWITCH(id##ReleaseAuto, name " Auto Release", "param.autoRelease") \
+    KNOB(id##KneeMulti, name " Knee Multiplier", "param.kneeFactor", 0, 4, 0.1f, 2, "x") \
+    KNOB(id##MaxAttack, name " Max Attack", "param.maxAttack", 1, 100, 1, maxAttack, " ms") \
+    KNOB(id##MaxRelease, name " Max Release", "param.maxRelease", 5, 500, 1, maxRelease, " ms") \
+    KNOB(id##Crest, name " Crest", "param.crestTime", 5, 300, 1, 100, " ms") \
+    KNOB(id##Adapt, name " Adapt", "param.adaptTime", 1, 16, 0.1f, 2, " s") \
+    SWITCH(id##NoClip, name " No Clip", "param.noClip") \
+    SWITCH(id##Raw, name " Raw Ratio Mode", "param.rawRatio") \
+    KNOB(id##Slope, name " Raw Ratio", "param.rawSlope", -2, 0, 0.01f, slope, "")
 COMP_OPTIONS(fet, "FET", -0.67f, 80, 100)
 #define MULTI_BAND(id, name) \
-    SWITCH(id##On, name " Enable", "本段压缩") \
-    KNOB(id##Ratio, name " Ratio", "压缩比", 1, 20, 0.1f, 2, ":1") \
-    KNOB(id##Attack, name " Attack", "启动", 1, 100, 1, 1, " ms") \
-    KNOB(id##Release, name " Release", "释放", 5, 500, 1, 100, " ms") \
+    SWITCH(id##On, name " Enable", "param.bandOn") \
+    KNOB(id##Ratio, name " Ratio", "param.ratio", 1, 20, 0.1f, 2, ":1") \
+    KNOB(id##Attack, name " Attack", "param.attack", 1, 100, 1, 1, " ms") \
+    KNOB(id##Release, name " Release", "param.release", 5, 500, 1, 100, " ms") \
     COMP_OPTIONS(id, name, -0.5f, 44, 200)
 MULTI_BAND(compLow, "Low")
 MULTI_BAND(compLowMid, "Low Mid")

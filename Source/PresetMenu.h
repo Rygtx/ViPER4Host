@@ -6,7 +6,7 @@ namespace viperhost::ui
 {
 struct PresetMenu final : Button
 {
-    static constexpr auto hint = u8"点击名称管理预设，左右箭头切换，星号表示有未保存的修改";
+    static constexpr auto hint = "preset.menuHint";
 
     struct Library final : Component, ListBoxModel
     {
@@ -83,14 +83,14 @@ struct PresetMenu final : Button
         {
             for (auto* b : {&saveCurrent,&saveAs,&resetAll,&rename,&copy,&erase,&discard})
                 b->setTitle(tr(*this,b->getName()));
-            name.setTitle(tr(*this,u8"预设名称"));
-            search.setTitle(tr(*this,u8"搜索预设"));
+            name.setTitle(tr(*this,"preset.name"));
+            search.setTitle(tr(*this,"preset.search"));
             for (auto* field : {&search,&name}) field->setTextToShowWhenEmpty(field->getTitle(),muted);
-            list.setTitle(tr(*this,u8"已保存的预设"));
-            cancel.setTitle(tr(*this,view==View::browse ? u8"收起" : u8"取消"));
-            const auto action = view==View::erase ? u8"删除" : view==View::replace ? u8"覆盖"
-                              : view==View::reset ? u8"恢复默认" : view==View::rename ? u8"重命名"
-                              : view==View::copy ? u8"复制" : u8"保存";
+            list.setTitle(tr(*this,"preset.savedList"));
+            cancel.setTitle(tr(*this,view==View::browse ? "action.close" : "action.cancel"));
+            const auto action = view==View::erase ? "action.delete" : view==View::replace ? "action.replace"
+                              : view==View::reset ? "action.reset" : view==View::rename ? "action.rename"
+                              : view==View::copy ? "action.duplicate" : "action.save";
             confirm.setTitle(tr(*this,action));
             list.updateContent();
             repaint();
@@ -211,16 +211,16 @@ struct PresetMenu final : Button
             if (destination==Destination::defaults)
             {
                 menu.processor.restoreDefaults();
-                menu.report(u8"已恢复默认设置");
+                menu.report("preset.defaultsRestored");
             }
             else if (destination==Destination::preset)
             {
                 if (!menu.processor.loadPreset(target))
                 {
                     store.refresh();
-                    return browse(u8"无法加载预设，已保留当前设置");
+                    return browse("preset.loadFailed");
                 }
-                menu.report(u8"已加载预设");
+                menu.report("preset.loaded");
             }
             close();
         }
@@ -242,12 +242,12 @@ struct PresetMenu final : Button
         void submitName()
         {
             const auto title = name.getText().trim();
-            if (!PresetStore::validName(title)) return feedback(u8"请输入有效的预设名称");
+            if (!PresetStore::validName(title)) return feedback("preset.invalidName");
             if (view==View::rename || view==View::copy)
                 return manage(view==View::rename ? Operation::rename : Operation::copy,title);
             const auto file = store.named(title);
             if (destination==Destination::preset && file==target)
-                return feedback(u8"请勿覆盖即将加载的预设");
+                return feedback("preset.protectNext");
             write(file,false);
         }
         void write(File file,bool confirmed)
@@ -256,7 +256,7 @@ struct PresetMenu final : Button
             const auto error = store.edit([&]() -> String
             {
                 if (confirmed && PresetVersion::read(file)!=selectedVersion)
-                    return u8"预设已更新，请重新选择";
+                    return "preset.changed";
                 if (!confirmed && file.exists() && (view==View::saveAs || !menu.processor.isSavedVersion(file)))
                 {
                     selectedVersion = PresetVersion::read(file);
@@ -264,7 +264,7 @@ struct PresetMenu final : Button
                     return {};
                 }
                 if (store.directory.createDirectory().failed() || !menu.processor.savePreset(file))
-                    return u8"无法保存预设，请检查名称和写入权限";
+                    return "preset.saveFailed";
                 return {};
             });
             if (ask)
@@ -273,7 +273,7 @@ struct PresetMenu final : Button
                 return show(View::replace);
             }
             if (error.isNotEmpty()) return feedback(error);
-            menu.report(u8"已保存预设");
+            menu.report("preset.saved");
             proceed();
         }
         void manage(Operation op,const String& title)
@@ -349,8 +349,8 @@ struct PresetMenu final : Button
                 const auto title = f.getFileNameWithoutExtension();
                 const bool on = library.store.favourite(f);
                 pin.setToggleState(on,dontSendNotification);
-                pin.setTitle(tr(library,on ? u8"取消收藏" : u8"收藏置顶")+"  "+title);
-                more.setTitle(tr(library,u8"管理预设")+"  "+title);
+                pin.setTitle(tr(library,on ? "preset.unpin" : "preset.pin")+"  "+title);
+                more.setTitle(tr(library,"preset.manage")+"  "+title);
                 pin.setTooltip(pin.getTitle());
                 more.setTooltip(more.getTitle());
             }
@@ -361,7 +361,7 @@ struct PresetMenu final : Button
             }
             Library& library;
             File file;
-            Action pin {u8"收藏置顶",[](Graphics& g,Box b,bool over,bool on)
+            Action pin {"preset.pin",[](Graphics& g,Box b,bool over,bool on)
             {
                 Path p;
                 p.addStar(b.getCentre(),5,5.0f,10.0f);
@@ -369,7 +369,7 @@ struct PresetMenu final : Button
                 if (on) { g.setColour(colour); g.fillPath(p); }
                 else line(g,p,colour,1.6f);
             }};
-            Action more {u8"管理预设",[](Graphics& g,Box b,bool over,bool)
+            Action more {"preset.manage",[](Graphics& g,Box b,bool over,bool)
             {
                 if (over) { g.setColour(wash(purple,0.16f)); g.fillRoundedRectangle(b.reduced(3),9); }
                 g.setColour(over ? solid(purple) : muted);
@@ -402,7 +402,7 @@ struct PresetMenu final : Button
                 const auto tag = b.withSizeKeepingCentre(78,26).withRight(b.getRight()-52);
                 g.setColour(wash(purple,0.20f));
                 g.fillRoundedRectangle(tag,9);
-                label(g,tr(*this,u8"当前"),tag,13,accentText(purple),true);
+                label(g,tr(*this,"preset.current"),tag,13,accentText(purple),true);
             }
         }
 
@@ -415,15 +415,15 @@ struct PresetMenu final : Button
         {
             switch (view)
             {
-                case View::browse: return u8"预设";
-                case View::actions: return u8"管理预设";
-                case View::saveAs: return u8"另存为";
-                case View::rename: return u8"重命名";
-                case View::copy: return u8"复制";
-                case View::erase: return u8"删除此预设？";
-                case View::replace: return u8"覆盖已有预设？";
-                case View::reset: return u8"恢复所有音效的默认设置？";
-                case View::unsaved: return u8"保存当前修改？";
+                case View::browse: return "preset.title";
+                case View::actions: return "preset.manage";
+                case View::saveAs: return "preset.saveAs";
+                case View::rename: return "action.rename";
+                case View::copy: return "action.duplicate";
+                case View::erase: return "preset.deleteConfirm";
+                case View::replace: return "preset.replaceConfirm";
+                case View::reset: return "preset.resetConfirm";
+                case View::unsaved: return "preset.unsavedConfirm";
             }
             return {};
         }
@@ -438,13 +438,13 @@ struct PresetMenu final : Button
             label(g,tr(*this,heading()),{x,y+12,w-90,40},20,ink,true,left);
             if (view==View::browse)
             {
-                label(g,tr(*this,u8"当前"),{x,y+54,w-264,23},13,muted,false,left);
+                label(g,tr(*this,"preset.current"),{x,y+54,w-264,23},13,muted,false,left);
                 label(g,menu.displayName(),{x,y+77,w-264,30},16,accentText(purple),true,left);
-                label(g,tr(*this,u8"已保存的预设")+"   "+String(files.size()),{x,y+167,w,30},14,muted,true,left);
+                label(g,tr(*this,"preset.savedList")+"   "+String(files.size()),{x,y+167,w,30},14,muted,true,left);
                 if (files.isEmpty())
-                    label(g,tr(*this,store.entries.isEmpty() ? u8"还没有预设，点击另存为即可保存" : u8"没有匹配的预设"),
+                    label(g,tr(*this,store.entries.isEmpty() ? "preset.empty" : "preset.noMatch"),
                           {x,y+199,w,264},15,muted);
-                label(g,tr(*this,message.isNotEmpty() ? message : String(u8"点击名称加载，星标置顶，点击右侧的三个点管理")),
+                label(g,tr(*this,message.isNotEmpty() ? message : String("preset.listHint")),
                       {x,y+468,w,30},13.5f,message.isEmpty() ? muted : accentText(pink),false,left);
                 return;
             }
@@ -453,14 +453,14 @@ struct PresetMenu final : Button
                 String detail = source.getFileNameWithoutExtension();
                 if (view==View::replace) detail = replacing.getFileNameWithoutExtension();
                 if (view==View::unsaved) detail = menu.displayName();
-                if (view==View::reset) detail = tr(*this,u8"所有参数将复位，并清除当前校正文件");
+                if (view==View::reset) detail = tr(*this,"preset.resetDetail");
                 label(g,detail,{x,y+54,w,36},16,accentText(purple),true,left);
             }
             String note = tr(*this,message);
             if (message.isEmpty() && view==View::unsaved)
-                note = destination==Destination::defaults ? tr(*this,u8"所有参数将复位，并清除当前校正文件")
-                     : tr(*this,u8"即将加载")+"   "+target.getFileNameWithoutExtension();
-            if (message.isEmpty() && view==View::erase) note = tr(*this,u8"删除后无法撤销，当前音效将保留");
+                note = destination==Destination::defaults ? tr(*this,"preset.resetDetail")
+                     : tr(*this,"preset.loadNext")+"   "+target.getFileNameWithoutExtension();
+            if (message.isEmpty() && view==View::erase) note = tr(*this,"preset.deleteDetail");
             label(g,note,{x,y+105,w,34},14,message.isEmpty() ? muted : accentText(pink),false,left);
         }
 
@@ -474,24 +474,24 @@ struct PresetMenu final : Button
         Array<File> files;
         String message;
         TextEditor search,name;
-        Action saveCurrent {u8"保存当前",smallButton(*this,u8"保存当前",purple)};
-        Action saveAs {u8"另存为",[this](Graphics& g,Box b,bool over,bool)
+        Action saveCurrent {"preset.saveCurrent",smallButton(*this,"preset.saveCurrent",purple)};
+        Action saveAs {"preset.saveAs",[this](Graphics& g,Box b,bool over,bool)
         {
             filledButton(g,b.reduced(1),10,purple,over);
             label(g,saveAs.getTitle(),b,14,white,true);
         }};
-        Action resetAll {u8"恢复默认设置",smallButton(*this,u8"恢复默认设置",pink)};
-        Action rename {u8"重命名",smallButton(*this,u8"重命名",purple)};
-        Action copy {u8"复制",smallButton(*this,u8"复制",purple)};
-        Action erase {u8"删除",smallButton(*this,u8"删除",pink)};
-        Action discard {u8"放弃修改",smallButton(*this,u8"放弃修改",pink)};
-        Action cancel {u8"取消",[this](Graphics& g,Box b,bool over,bool)
+        Action resetAll {"preset.restoreDefaults",smallButton(*this,"preset.restoreDefaults",pink)};
+        Action rename {"action.rename",smallButton(*this,"action.rename",purple)};
+        Action copy {"action.duplicate",smallButton(*this,"action.duplicate",purple)};
+        Action erase {"action.delete",smallButton(*this,"action.delete",pink)};
+        Action discard {"action.discard",smallButton(*this,"action.discard",pink)};
+        Action cancel {"action.cancel",[this](Graphics& g,Box b,bool over,bool)
         {
             g.setColour(wash(muted,over ? 0.18f : 0.09f));
             g.fillRoundedRectangle(b.reduced(1),9);
             label(g,cancel.getTitle(),b,14,ink,true);
         }};
-        Action confirm {u8"保存",[this](Graphics& g,Box b,bool over,bool)
+        Action confirm {"action.save",[this](Graphics& g,Box b,bool over,bool)
         {
             filledButton(g,b.reduced(1),10,view==View::erase || view==View::replace ? pink : purple,over);
             label(g,confirm.getTitle(),b,14,white,true);
@@ -499,7 +499,7 @@ struct PresetMenu final : Button
         ListBox list;
     };
 
-    explicit PresetMenu(Processor& p) : Button(u8"预设"), processor(p), library(*this)
+    explicit PresetMenu(Processor& p) : Button("preset.title"), processor(p), library(*this)
     {
         setComponentID("presets");
         setMouseCursor(MouseCursor::PointingHandCursor);
@@ -518,7 +518,7 @@ struct PresetMenu final : Button
     }
     String displayName() const
     {
-        const auto current = status.name.isEmpty() ? tr(*this,u8"未命名") : status.name;
+        const auto current = status.name.isEmpty() ? tr(*this,"preset.untitled") : status.name;
         return current+(status.modified ? " *" : "");
     }
     void update(bool force=false)
@@ -526,7 +526,7 @@ struct PresetMenu final : Button
         const auto state = processor.presetStatus();
         if (!force && state.name==status.name && state.modified==status.modified) return;
         status = state;
-        setTitle(tr(*this,u8"预设")+"  "+displayName());
+        setTitle(tr(*this,"preset.title")+"  "+displayName());
         setTooltip(displayName()+"\n"+tr(*this,hint));
         if (library.isVisible()) library.repaint();
         repaint();
@@ -552,7 +552,7 @@ struct PresetMenu final : Button
         b.reduce(5,0);
         if (status.modified)
             label(g,"*",b.removeFromRight(13).translated(0,3),18,accentText(pink),true);
-        const auto title = status.name.isEmpty() ? tr(*this,status.modified ? u8"未命名" : u8"预设") : status.name;
+        const auto title = status.name.isEmpty() ? tr(*this,status.modified ? "preset.untitled" : "preset.title") : status.name;
         label(g,title,b,15,ink,true);
     }
     static Action::Painter arrowPainter(Icon glyph)
@@ -579,8 +579,8 @@ struct PresetMenu final : Button
     Processor& processor;
     Processor::PresetStatus status;
     Library library;
-    Action back {u8"上一个预设",arrowPainter(previous)};
-    Action forward {u8"下一个预设",arrowPainter(next)};
+    Action back {"preset.previous",arrowPainter(previous)};
+    Action forward {"preset.next",arrowPainter(next)};
     std::function<void()> finishEdits;
     String message, reportedName;
     double showUntil = 0;

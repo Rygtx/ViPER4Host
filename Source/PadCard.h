@@ -119,7 +119,7 @@ struct PadCard final : Card
         Card::translateControls();
         const auto axes = controls[0]->displayName()+"     "+controls[1]->displayName();
         pad.setTitle(axes);
-        pad.setTooltip(axes+"   /   "+tr(*this,u8"双击复位"));
+        pad.setTooltip(axes+"   /   "+tr(*this,"hint.reset"));
     }
     void resized() override
     {

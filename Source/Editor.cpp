@@ -53,7 +53,7 @@ void drawBackdrop(Graphics& g, int language, const String& hint)
 
     plate(g,{20,454,274,194},20);
     icon(g,equaliser,{40,471,20,20},purple);
-    label(g,translate(language,u8"主控"),{69,464,72,34},18.5f,ink,true,Justification::centredLeft);
+    label(g,translate(language,"master.title"),{69,464,72,34},18.5f,ink,true,Justification::centredLeft);
     label(g,"ViPERDSP    /    ViPER4Host    " JucePlugin_VersionString, {20,650,274,27},13,muted,true);
     label(g,hint,{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
 }
@@ -128,16 +128,15 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             if (target->isShowing() && target->isEnabled()) target->grabKeyboardFocus();
             repaint(entry.card.getBounds());
         };
-        languages.addItem(u8"简体中文",1);
-        languages.addItem("English",2);
-        languages.addItem(u8"日本語",3);
+        for (int i=0; i<languageCount; ++i)
+            languages.addItem(translate(i,"language.name"),i+1);
         languages.setComponentID("language");
         languages.onChange = [this]
         {
-            processor.language.store(jlimit(0,2,languages.getSelectedId()-1));
+            processor.language.store(jlimit(0,languageCount-1,languages.getSelectedId()-1));
             translateEditor();
         };
-        const String names[] { u8"音色",u8"低音",u8"均衡",u8"空间",u8"压缩",u8"校正",u8"输出" };
+        const String names[] { "page.tone","page.bass","page.eq","page.space","page.compression","page.correction","page.output" };
         const Icon glyphs[] { sparkle,wave,equaliser,space,pulse,headphones,level };
         static_assert(std::size(names)==pageCount && std::size(glyphs)==pageCount);
         for (int i = 0; i < pageCount; ++i)
@@ -196,10 +195,10 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             addChildComponent(button);
             button->setBounds(column+373*index,152,359,38);
         };
-        subTab(spacePage,"spaceField",u8"声场与混响",space);
-        subTab(spacePage,"spaceHeadphones",u8"耳机",headphones);
-        subTab(compressionPage,"compressionFet",u8"FET 压缩",pulse);
-        subTab(compressionPage,"compressionBands",u8"多段压缩",layers);
+        subTab(spacePage,"spaceField","page.soundstage",space);
+        subTab(spacePage,"spaceHeadphones","page.headphones",headphones);
+        subTab(compressionPage,"compressionFet","effect.fetOn",pulse);
+        subTab(compressionPage,"compressionBands","effect.triOn",layers);
 
         auto place = [this](Page page, Card* card, Rectangle<int> bounds, int section=0)
         {
@@ -257,9 +256,9 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         add(spacePage,diffOn,style::clock,{delayMs,diffWet,diffLP},diffSide);
         place(spacePage,new ImagerCard(p.state),grid(2,201));
         add(spacePage,reverbOn,reverb,{room,damp,width,wet,reverbDry});
-        vheCard = new Card(p.state,vheOn,headphones,pink,{},vheLevel,u8"仅支持 44.1 / 48 kHz");
+        vheCard = new Card(p.state,vheOn,headphones,pink,{},vheLevel,"file.supportedRates");
         place(spacePage,vheCard,{column,201,rackWidth,219},1);
-        place(spacePage,new Card(p.state,cureOn,space,purple,{},curePreset,u8"截止频率 / 标称反馈量"),
+        place(spacePage,new Card(p.state,cureOn,space,purple,{},curePreset,"hint.crossfeed"),
               {column,433,rackWidth,219},1);
 
         fet = new CompressionCard(p.state,fetKeys);
@@ -269,7 +268,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
         place(correctionPage,new CorrectionCard(p.state,p.correction,irOn),{column,157,rackWidth,206});
         place(correctionPage,new CorrectionCard(p.state,p.correction,ddcOn),{column,376,rackWidth,167});
-        place(correctionPage,new Card(p.state,speakerOn,speaker,purple,{},numKeys,u8"为小型扬声器调整频率响应"),
+        place(correctionPage,new Card(p.state,speakerOn,speaker,purple,{},numKeys,"hint.speaker"),
               {column,556,rackWidth,96});
 
         add(outputPage,playOn,note,{playStrength,playMax,playLevel});
@@ -335,7 +334,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const Box b(column,157,rackWidth,491);
         plate(g,b,19,white.withAlpha(0.94f),dropping->colour,0);
         icon(g,dropping->symbol,b.withSizeKeepingCentre(48,48).translated(0,-31),dropping->colour);
-        label(g,tr(*this,u8"松开载入文件")+"   ·   "+tr(*this,titleOf(dropping->key)),
+        label(g,tr(*this,"file.drop")+"   ·   "+tr(*this,titleOf(dropping->key)),
               b.translated(0,24),18,accentText(dropping->colour),true);
     }
 
@@ -398,12 +397,12 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     {
         look.language = processor.language.load();
         languages.setSelectedId(look.language+1,dontSendNotification);
-        languages.setTitle(tr(*this,u8"语言"));
+        languages.setTitle(tr(*this,"language.title"));
         presets.translateControl();
-        spectrum.setTitle(tr(*this,u8"实时频谱"));
-        spectrum.setTooltip(tr(*this,u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁"));
-        global.button.setTitle(tr(*this,u8"旁路"));
-        global.button.setTooltip(tr(*this,u8"切换原声与效果声，保留所有设置"));
+        spectrum.setTitle(tr(*this,"spectrum.title"));
+        spectrum.setTooltip(tr(*this,"spectrum.pinHint"));
+        global.button.setTitle(tr(*this,"master.bypass"));
+        global.button.setTooltip(tr(*this,"hint.bypass"));
         // Keep the same icon and text gap in every language. Share unused space evenly.
         float spare = rackWidth - 12;
         for (auto* tab : tabs)
@@ -481,21 +480,21 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         if (auto* edit = dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()); edit && isParentOf(edit))
             if (const auto* label = edit->findParentComponentOfClass<NumericLabel>())
                 if (!parseValue(label->key,edit->getText(),InputRange::reject))
-                    return u8"输入无效或超出范围，保留原值";
+                    return "input.invalid";
         if (browser.isVisible())
         {
             const auto* over = Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
             for (const auto* item : browser.entries)
                 if (over==&item->jump || item->jump.hasKeyboardFocus(false)) return item->hint();
-            return u8"点选模块定位，Esc 返回。实心点表示已开启，叹号表示该模块直通";
+            return "overview.navigation";
         }
-        if (processor.auditionDry.load()) return u8"原声试听中，松开恢复当前设置";
-        if (rate && !Processor::supportsRate(rate)) return u8"当前只播放原声，请使用 44.1–192 kHz 采样率";
+        if (processor.auditionDry.load()) return "preview.releaseHint";
+        if (rate && !Processor::supportsRate(rate)) return "hint.unsupportedRate";
         if (Desktop::getInstance().getMainMouseSource().getComponentUnderMouse()==&meters)
-            return meters.held[0]>0 || meters.held[1]>0 ? u8"输出超过 0 dBFS，悬停查看峰值，点击电平表清除记录"
-                                                      : u8"短线记录最高采样峰值，点击清除。超过 0 dBFS 时显示红色警告";
-        if (global.button.getToggleState()) return u8"已旁路，点击右上角的「已旁路」恢复效果";
-        if (blend.slider.getValue()==0) return u8"干湿比为 0%，向右拖动左侧干湿比试听效果";
+            return meters.held[0]>0 || meters.held[1]>0 ? "meter.overloadHint"
+                                                      : "meter.hint";
+        if (global.button.getToggleState()) return "hint.bypassed";
+        if (blend.slider.getValue()==0) return "hint.dryOnly";
 
         // Use the existing footer for help, including when an inactive
         // setting can still be prepared. Keep it local to this editor.
@@ -503,12 +502,12 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         const auto* over = mouse.getComponentUnderMouse();
         if (over && isParentOf(over))
         {
-            if (over==&preview) return u8"按住鼠标或空格听原声，松开恢复。原声不经过增益和限幅器";
-            if (over==&browser.launch) return u8"开关数量不含限幅器，点击查看各模块状态";
+            if (over==&preview) return "preview.hint";
+            if (over==&browser.launch) return "overview.countHint";
             if (const auto* card = over->findParentComponentOfClass<Card>(); card && card->toggle && over==&card->toggle->button)
                 if (const auto help = effectHelp(card->key); help.isNotEmpty()) return help;
-            if (over==&spectrum) return u8"点击锁定，拖动换频点，再点一次或按 Esc 解锁";
-            if (over==&global.button) return u8"切换原声与效果声，保留所有设置";
+            if (over==&spectrum) return "spectrum.pinHint";
+            if (over==&global.button) return "hint.bypass";
             const auto* c = over->findParentComponentOfClass<Control>();
             if (c && c->inactiveHint.isNotEmpty()) return c->inactiveHint;
             if (const auto* sw=over->findParentComponentOfClass<Switch>(); sw && sw->inactiveHint.isNotEmpty())
@@ -519,45 +518,45 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             {
                 const auto* card = over->findParentComponentOfClass<Card>();
                 if (card && card->toggle && !card->toggle->button.getToggleState())
-                    return u8"已调整参数，打开卡片右上角的开关试听";
+                    return "hint.enableEffect";
             }
             if (c)
             {
-                if (!c->isEnabled()) return u8"超低音模式下频率固定，上下拖动调整强度";
-                if (c->key==pan) return u8"向左或向右调整声像，双击滑杆回到中央";
-                if (c->key==leftGain || c->key==rightGain) return u8"开启联动后，调整任一声道即可同步改变左右增益";
-                if (c->key==diffLP) return u8"输入 0 可关闭低通滤波";
-                if (c->key==irCross) return u8"0% 保持原声道，50% 混合，100% 交换左右";
-                return u8"上下拖动数值调节，Shift 微调，点击输入，双击控件复位";
+                if (!c->isEnabled()) return "hint.subwoofer";
+                if (c->key==pan) return "hint.balance";
+                if (c->key==leftGain || c->key==rightGain) return "hint.linkedGains";
+                if (c->key==diffLP) return "hint.lowPass";
+                if (c->key==irCross) return "hint.crossMix";
+                return "hint.adjustValue";
             }
-            if (over==&dynamicCard->plot) return u8"拖动调节频率和增益，滚轮调节 Q 值或斜率，双击复位频率和增益";
-            if (over==&graphicCard->graph) return u8"点击选段，拖点调单段，从空白处拖动绘制曲线";
-            if (over==&split->graph) return u8"拖动分界调分频，点击色块编辑该段";
-            if (over==&split->independent.button) return u8"关闭时各段共用压缩比";
+            if (over==&dynamicCard->plot) return "eq.dragHint";
+            if (over==&graphicCard->graph) return "hint.graphicEq";
+            if (over==&split->graph) return "hint.crossover";
+            if (over==&split->independent.button) return "hint.linkedRatios";
             if (const auto* xy=dynamic_cast<const XYPad*>(over); xy && !xy->horizontal.isEnabled())
-                return u8"超低音模式下频率固定，上下拖动调整强度";
+                return "hint.subwoofer";
         }
-        if (currentPage==eqPage) return u8"滚轮调增益或 Q 值，Shift 拖动微调，双击节点复位";
+        if (currentPage==eqPage) return "hint.eq";
         if (currentPage==tonePage || currentPage==bassPage)
-            return u8"横向调 X，纵向调 Y，Shift 拖动微调，点击数值输入";
+            return "hint.pad";
         if (currentPage==spacePage)
-            return pages[spacePage].selected ? u8"点选环绕等级或串音预设，打开对应开关试听"
-                                             : u8"上下拖动调宽度，左右拖动分界调分频";
+            return pages[spacePage].selected ? "hint.headphones"
+                                             : "hint.imager";
         if (currentPage==compressionPage)
         {
             if (!pages[compressionPage].selected)
-                return fet->graph->ratioAvailable() ? u8"左右拖动粉色点调阈值，上下拖动紫色点调压缩比"
-                                                    : u8"左右拖动粉色点调整阈值";
+                return fet->graph->ratioAvailable() ? "hint.thresholdRatio"
+                                                    : "hint.threshold";
             if (split->toggle->button.getToggleState())
             {
                 for (int i=0; i<split->picker.count; ++i)
-                    if (split->picker.isOn(i)) return u8"圆点表示该段压缩已开启，点击色块编辑该段";
-                return u8"各段均已关闭，选中频段后打开下方右侧的开关启用压缩";
+                    if (split->picker.isOn(i)) return "hint.activeBands";
+                return "hint.noActiveBands";
             }
-            return u8"上方开关控制多段压缩，下方开关控制选中的频段";
+            return "hint.bandSwitches";
         }
-        if (currentPage==correctionPage) return u8"把文件拖到任意页面，打开对应开关试听";
-        return u8"开启联动后，调整任一声道即可同步改变左右增益";
+        if (currentPage==correctionPage) return "hint.dropFile";
+        return "hint.linkedGains";
     }
 
     void paint(Graphics& g) override
@@ -569,13 +568,13 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         drawBackdrop(g,look.language,lastHint);
         const bool valid = Processor::supportsRate(rate);
         if (!rate)
-            label(g,tr(*this,u8"等待音频设备"),{270,15,145,44},15,muted,true,Justification::centredLeft);
+            label(g,tr(*this,"device.waiting"),{270,15,145,44},15,muted,true,Justification::centredLeft);
         else
         {
             label(g,String(rate)+" Hz",{270,13,145,25},16,ink,true,Justification::centredLeft);
-            const auto delay = String(Processor::latency)+" samples "+String(u8"·")+" "
+            const auto delay = String(Processor::latency)+" "+tr(*this,"device.samples")+String(u8" · ")
                              + String(1000.0 * Processor::latency/rate,2)+" ms";
-            label(g,valid ? delay : tr(*this,u8"原声直通"),{270,36,145,23},13.5f,
+            label(g,valid ? delay : tr(*this,"device.dryOnly"),{270,36,145,23},13.5f,
                   valid ? muted : solid(pink),false,Justification::centredLeft);
         }
     }

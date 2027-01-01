@@ -73,11 +73,11 @@ struct PresetStore
     String edit(Operation operation)
     {
         juce::InterProcessLock lock("ViPER4Host-PresetLibrary");
-        if (!lock.enter(250)) return u8"预设库正忙，请重试";
+        if (!lock.enter(250)) return "preset.busy";
         refresh();
         const auto before = favourites;
         if (auto error = operation(); error.isNotEmpty()) return error;
-        if (before!=favourites && !writeFavourites()) return u8"无法保存收藏列表";
+        if (before!=favourites && !writeFavourites()) return "preset.favouritesFailed";
         return {};
     }
     bool writeFavourites() const
@@ -95,7 +95,7 @@ struct PresetStore
     {
         return edit([&]() -> String
         {
-            if (!entries.contains(file)) return u8"找不到预设，请刷新列表";
+            if (!entries.contains(file)) return "preset.notFound";
             const auto title = file.getFileNameWithoutExtension();
             if (favourite(file)) favourites.removeString(title,true);
             else favourites.add(title);
@@ -107,22 +107,22 @@ struct PresetStore
     {
         return edit([&]() -> String
         {
-            if (!entries.contains(source)) return u8"找不到预设，请刷新列表";
-            if (PresetVersion::read(source)!=version) return u8"预设已更新，请重新选择";
+            if (!entries.contains(source)) return "preset.notFound";
+            if (PresetVersion::read(source)!=version) return "preset.changed";
             const auto old = source.getFileNameWithoutExtension();
             if (op==Operation::erase)
             {
-                if (!source.deleteFile()) return u8"无法删除预设";
+                if (!source.deleteFile()) return "preset.deleteFailed";
                 favourites.removeString(old,true);
                 processor.renameCurrentPreset(old,{});
                 return {};
             }
-            if (!validName(title)) return u8"请输入有效的预设名称";
+            if (!validName(title)) return "preset.invalidName";
             const auto target = named(title);
-            if (target.exists() && (op==Operation::copy || target!=source)) return u8"名称已被使用，请换一个名称";
+            if (target.exists() && (op==Operation::copy || target!=source)) return "preset.nameTaken";
             if (op==Operation::copy)
-                return source.copyFileTo(target) ? String() : String(u8"无法复制预设");
-            if (!source.moveFileTo(target)) return u8"无法重命名预设";
+                return source.copyFileTo(target) ? String() : String("preset.copyFailed");
+            if (!source.moveFileTo(target)) return "preset.renameFailed";
             if (favourite(source))
             {
                 favourites.removeString(old,true);

@@ -51,6 +51,15 @@ string(REPLACE "t_fstSpeakerProperties speakers[];" "t_fstSpeakerProperties spea
 file(GENERATE OUTPUT "${fst_root}/pluginterfaces/vst2.x/fst.h" CONTENT "${fst_header}")
 juce_set_vst2_sdk_path("${fst_root}")
 
+# Source order defines the editorLanguage indices saved in projects. Append new languages.
+juce_add_binary_data(ViPER4HostLanguages
+    NAMESPACE ViPER4HostLanguages
+    HEADER_NAME ViPER4HostLanguages.h
+    SOURCES
+        Assets/Languages/zh-CN.json
+        Assets/Languages/en.json
+        Assets/Languages/ja.json)
+
 juce_add_plugin(ViPER4Host
     COMPANY_NAME "ViPER4Host"
     BUNDLE_ID "com.viper4host.viper4host"
@@ -65,11 +74,11 @@ juce_add_plugin(ViPER4Host
     VST3_CATEGORIES Fx
     COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(ViPER4Host PRIVATE
-    Source/Processor.cpp Source/Parameters.cpp Source/Editor.cpp Source/Correction.cpp)
+    Source/Processor.cpp Source/Parameters.cpp Source/Editor.cpp Source/Correction.cpp Source/Language.cpp)
 target_compile_definitions(ViPER4Host PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(ViPER4Host PRIVATE
-    ViPERDSP juce::juce_audio_utils
+    ViPERDSP ViPER4HostLanguages juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags)
 
 if(WIN32)

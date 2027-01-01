@@ -66,8 +66,8 @@ public:
     void paint(juce::Graphics& g) override
     {
         using namespace style;
-        label(g,tr(*this,u8"实时频谱"),{3,0,151,30},17,white,true,Justification::centredLeft);
-        label(g,pinned ? tr(*this,u8"已锁定") : "Hz  /  dBFS",{154,0,81,30},13,pinned ? channels[0] : monitorText,true,Justification::centredRight);
+        label(g,tr(*this,"spectrum.title"),{3,0,151,30},17,white,true,Justification::centredLeft);
+        label(g,pinned ? tr(*this,"spectrum.pinned") : "Hz  /  dBFS",{154,0,81,30},13,pinned ? channels[0] : monitorText,true,Justification::centredRight);
         g.setColour(Colour(0x5019142b));
         g.fillRoundedRectangle(0,37,238,164,12);
         if (hasKeyboardFocus(false))
@@ -127,7 +127,7 @@ public:
             label(g,hz<1000 ? String(roundToInt(hz))+" Hz" : String(hz/1000,2)+" kHz",
                   {156,204,79,27},14,white,true,Justification::centredRight);
         }
-        else label(g,tr(*this,u8"悬停查看读数"),{98,204,137,27},13.5f,monitorText,false,Justification::centredRight);
+        else label(g,tr(*this,"spectrum.hoverHint"),{98,204,137,27},13.5f,monitorText,false,Justification::centredRight);
 
         for (int ch=0; ch<2; ++ch)
         {

@@ -47,8 +47,8 @@ struct DryPreview final : Button
     }
     void translateControl()
     {
-        setTitle(tr(*this,u8"按住听原声"));
-        setTooltip(tr(*this,u8"按住鼠标或空格听原声，松开恢复。原声不经过增益和限幅器"));
+        setTitle(tr(*this,"preview.hold"));
+        setTooltip(tr(*this,"preview.hint"));
     }
     void paintButton(Graphics& g,bool over,bool) override
     {
@@ -58,7 +58,7 @@ struct DryPreview final : Button
         plate(g,b,10,held ? solid(purple) : wash(purple,over ? 0.15f : 0.075f),
               hasKeyboardFocus(false) ? purple : wash(purple,0.25f),0);
         icon(g,headphones,{10,8,16,16},col);
-        label(g,tr(*this,held ? u8"正在听原声" : u8"按住听原声"),b.withTrimmedLeft(22),13.5f,col,true);
+        label(g,tr(*this,held ? "preview.active" : "preview.hold"),b.withTrimmedLeft(22),13.5f,col,true);
     }
     std::atomic<bool>& dry;
 };
@@ -79,8 +79,8 @@ struct Meters final : Button
     }
     void translateControl()
     {
-        setTitle(tr(*this,u8"输出电平"));
-        setTooltip(tr(*this,u8"短线记录最高采样峰值，点击清除。超过 0 dBFS 时显示红色警告"));
+        setTitle(tr(*this,"meter.title"));
+        setTooltip(tr(*this,"meter.hint"));
     }
     void update(std::array<std::atomic<float>,2>& peaks)
     {
@@ -99,8 +99,8 @@ struct Meters final : Button
     {
         const bool overload = held[0] > 0 || held[1] > 0;
         const Colour warning(0xffff9990);
-        label(g,tr(*this,u8"输出电平"),{0,0,120,24},16,white,true,Justification::centredLeft);
-        label(g,overload ? "OVER  /  dBFS" : "PEAK  /  dBFS",{120,0,112,24},13,
+        label(g,tr(*this,"meter.title"),{0,0,120,24},16,white,true,Justification::centredLeft);
+        label(g,tr(*this,overload ? "meter.over" : "meter.peak")+"  /  dBFS",{120,0,112,24},13,
               overload ? warning : over ? white : monitorText,true,Justification::centredRight);
         for (int i = 0; i < 2; ++i)
         {

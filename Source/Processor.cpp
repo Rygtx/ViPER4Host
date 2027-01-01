@@ -1,5 +1,6 @@
 #include "Processor.h"
 #include "Editor.h"
+#include "Language.h"
 #include <viper/ViPER.h>
 #include <algorithm>
 #include <charconv>
@@ -415,7 +416,7 @@ void Processor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size))
     {
-        const int locale = juce::jlimit(0, 2, xml->getIntAttribute("editorLanguage", 0));
+        const int locale = juce::jlimit(0, style::languageCount-1, xml->getIntAttribute("editorLanguage", 0));
         const auto name = xml->getStringAttribute("presetName");
         const auto baseline = xml->getStringAttribute("presetBaseline");
         Values values;

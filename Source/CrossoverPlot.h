@@ -187,7 +187,7 @@ struct ImagerCard final : Card
     {
         Card::translateControls();
         graph.setTitle(tr(*this,titleOf(imageOn)));
-        graph.setTooltip(tr(*this,u8"上下拖动调宽度，左右拖动分界调分频"));
+        graph.setTooltip(tr(*this,"hint.imager"));
     }
     void resized() override
     {

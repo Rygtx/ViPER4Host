@@ -346,8 +346,8 @@ void presetEditorTests(bool screenshots,bool nativeWindow=false)
         language.setSelectedId(lang,sendNotificationSync);
         menu.onClick();
         expect(View::browse,"Open library");
-        check(library.getNumRows()==3 && library.saveCurrent.getTitle()==style::tr(library,u8"保存当前")
-              && library.search.getTitle()==style::tr(library,u8"搜索预设") && !menu.status.modified,
+        check(library.getNumRows()==3 && library.saveCurrent.getTitle()==style::tr(library,"preset.saveCurrent")
+              && library.search.getTitle()==style::tr(library,"preset.search") && !menu.status.modified,
               "Translation, refresh or dirty on changing language");
         for (int w : {798,1064,1596})
         {

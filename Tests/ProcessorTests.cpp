@@ -686,10 +686,10 @@ void inputTests(Processor& fx, Component& editor)
     type(filterFreq,"1.234k",1234);
     type(filterFreq,"2 ms",1234);
     type(filterRelease,"0.145 s",145);
-    for (String off : {String(u8"关闭"),String("off"),String(u8"オフ")})
+    for (int language=0; language<style::languageCount; ++language)
     {
         type(diffLP,"6.2k",6200);
-        type(diffLP,off,0);
+        type(diffLP,style::translate(language,"state.off").toLowerCase(),0);
     }
     auto& hostFreq = *fx.state.getParameter("filterFreq");
     check(hostFreq.convertFrom0to1(hostFreq.getValueForText("1.234 kHz"))==1234,"Host frequency text");
@@ -1006,6 +1006,33 @@ void editorBenchmark(Processor& fx)
     }
 }
 
+void languageTests()
+{
+    // Compare the embedded dictionaries directly so fallback cannot hide missing translations.
+    const auto& base = style::translations(0);
+    check(base.contains("language.name") && base.contains("state.off"),"Missing default translations");
+    StringArray names;
+    for (int i=0; i<style::languageCount; ++i)
+    {
+        const auto& entries = style::translations(i);
+        for (const auto& [key,value] : entries)
+        {
+            check(base.contains(key),"Unexpected translation key "+key);
+            check(value.trim().isNotEmpty(),"Empty translation for "+key);
+        }
+        check(entries.size()==base.size(),"Incomplete translations for language "+String(i));
+        names.addIfNotAlreadyThere(entries.at("language.name"));
+        check(style::translate(i,"1.25k")=="1.25k" && style::translate(i,{}).isEmpty(),
+              "Literal label or empty hint changed");
+    }
+    check(names.size()==style::languageCount,"Duplicate language names");
+    check(style::translate(-1,"language.name")==names[0]
+          && style::translate(style::languageCount,"language.name")==names[0],"Invalid language fallback");
+    for (int i=0; i<numKeys; ++i)
+        if (!graphicGain(static_cast<Key>(i)))
+            check(base.contains(defs[i].label),"Missing label for "+String(defs[i].id));
+}
+
 void editorTests(Processor& fx, bool screenshots)
 {
     defaults(fx.state);
@@ -1018,13 +1045,14 @@ void editorTests(Processor& fx, bool screenshots)
     previewAudio(fx);
     check(spectrum->levelAt(0,roundToInt(ui::Spectrum::columnFor(62)))>-25,"Spectrum timer or editor tap");
     auto* langs = dynamic_cast<ComboBox*>(find(*editor,"language"));
-    check(langs && langs->getNumItems()==3,"Missing languages");
+    check(langs && langs->getNumItems()==style::languageCount,"Missing languages");
     const auto before = fx.readValues();
     for (int i : {2,3,1})
     {
         langs->setSelectedId(i,sendNotificationSync);
         check(fx.language.load()==i-1 && before==fx.readValues(),"Language changed audio state");
-        check(spectrum->getTitle()==style::translate(i-1,u8"实时频谱"),"Spectrum translation");
+        check(langs->getText()==style::translate(i-1,"language.name"),"Language menu label");
+        check(spectrum->getTitle()==style::translate(i-1,"spectrum.title"),"Spectrum translation");
         if (screenshots) snapshot(*editor,"lang"+String(i)+".png");
     }
     MemoryBlock uiState;
@@ -1145,6 +1173,7 @@ try
         listeningTests(true,true);
         return 0;
     }
+    languageTests();
     defaultTests(processor);
     audioTests(processor);
     limiterTests();

@@ -7,7 +7,7 @@ struct ChannelCard final : Card
 {
     explicit ChannelCard(State& s)
         : Card(s,channelOn,headphones,aqua,{leftGain,rightGain,pan}),
-          link(u8"联动",smallButton(*this,u8"联动",colour))
+          link("channel.link",smallButton(*this,"channel.link",colour))
     {
         headerLimit = 205;
         link.setComponentID("linkChannels");
@@ -49,7 +49,7 @@ struct ChannelCard final : Card
     {
         Card::translateControls();
         link.setTitle(tr(*this,link.getName()));
-        link.setTooltip(tr(*this,u8"同步调整左右增益，保留原有差值"));
+        link.setTooltip(tr(*this,"channel.linkHint"));
     }
     Action link;
     ParameterSlider* leader = nullptr;

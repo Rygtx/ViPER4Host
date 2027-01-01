@@ -32,6 +32,8 @@ void listeningTests(bool screenshots, bool nativeWindow)
         check(editor->getComponentAt(centre)==&c,"Obscured "+c.getComponentID());
     };
     check(browser.entries.size()==25 && browser.count==0,"Unexpected initial effect count");
+    for (auto* entry : browser.entries)
+        check(ui::effectHelp(entry->card.key).isNotEmpty(),"Missing effect help for "+entry->jump.getComponentID());
     setValue(fx.state,clarityOn,1);
     setValue(fx.state,bassOn,1);
     setValue(fx.state,irOn,1);
@@ -42,17 +44,18 @@ void listeningTests(bool screenshots, bool nativeWindow)
     for (int lang : {1,2,3})
     {
         langs.setSelectedId(lang,sendNotificationSync);
-        fits(style::tr(panel,u8"主控"),18.5f,72);
+        fits(style::tr(panel,"master.title"),18.5f,72);
         fits(preview.getTitle(),13.5f,preview.getWidth()-27);
-        fits(style::tr(panel,u8"正在听原声"),13.5f,preview.getWidth()-27);
+        fits(style::tr(panel,"preview.active"),13.5f,preview.getWidth()-27);
         fits(browser.launch.getTitle(),15,browser.launch.getWidth()-84);
-        check(presets->getTitle().startsWith(style::tr(panel,u8"预设")),"Untranslated preset menu");
-        fits(style::tr(panel,u8"未命名"),15,presets->getWidth()-89);
+        check(presets->getTitle().startsWith(style::tr(panel,"preset.title")),"Untranslated preset menu");
+        fits(style::tr(panel,"preset.untitled"),15,presets->getWidth()-89);
         fits(langs.getText(),16,langs.getWidth()-68);
-        fits(style::tr(panel,u8"已旁路"),16,find(panel,"bypass")->getWidth()-48);
-        fits(style::tr(panel,u8"等待音频设备"),15,145);
-        fits(u8"256 samples · 5.80 ms",13.5f,145,false);
-        check(preview.getTitle()==style::tr(panel,u8"按住听原声"),"Untranslated preview");
+        fits(style::tr(panel,"master.bypassed"),16,find(panel,"bypass")->getWidth()-48);
+        fits(style::tr(panel,"device.waiting"),15,145);
+        fits("256 "+style::tr(panel,"device.samples")+String(u8" · 5.80 ms"),13.5f,145,false);
+        for (auto key : {"meter.peak","meter.over"}) fits(style::tr(panel,key)+"  /  dBFS",13,112);
+        check(preview.getTitle()==style::tr(panel,"preview.hold"),"Untranslated preview");
         for (int width : {798,1064,1596})
         {
             editor->setSize(width,width*680/1064);
