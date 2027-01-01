@@ -112,7 +112,7 @@ Values Processor::readValues() const noexcept
 void Processor::prepareToPlay(double sampleRate, int)
 {
     const int hz = juce::roundToInt(sampleRate);
-    for (auto* ramp : {&wetMix,&leftTrim,&rightTrim})
+    for (auto* ramp : {&wetMix,&leftTrim,&rightTrim,&monoMix})
         ramp->reset(juce::jmax(1.0, sampleRate), 0.015);
     engine.reset();
     correction.prepare(hz);
@@ -133,6 +133,8 @@ void Processor::prepareToPlay(double sampleRate, int)
 
 void Processor::releaseResources()
 {
+    auditionMono.store(false);
+    auditionDry.store(false);
     engine.reset();
     correction.prepare(0);
     spectrum.reset();
@@ -155,6 +157,7 @@ void Processor::reset()
     hostBypassed.store(false);
     for (auto& r : reductions) r.store(0);
     for (auto& limiter : limiters) limiter.reset();
+    monoMix.setCurrentAndTargetValue(0);
     updateOutput(true);
     if (engine)
     {
@@ -298,10 +301,20 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
     const auto revision = parameterRevision.load(std::memory_order_acquire);
     if (revision != appliedRevision)
     {
-        activeValues = readValues();
-        appliedRevision = revision;
-        updateOutput(false);
-        if (engine) configure(activeValues);
+        // A/B may edit many parameters in succession. Keep the previous block's
+        // coherent settings during the exchange without waiting for the editor.
+        const auto seq = tuningSequence.load();
+        if ((seq&1u)==0)
+        {
+            const auto next = readValues();
+            if (seq==tuningSequence.load())
+            {
+                activeValues = next;
+                appliedRevision = revision;
+                updateOutput(false);
+                if (engine) configure(activeValues);
+            }
+        }
     }
     // Compare through the same delay and 15 ms fade, without reconfiguring
     // the DSP or overwriting mix/bypass automation received during the hold.
@@ -310,6 +323,17 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
     float peak[2] {};
     auto* l = buffer.getWritePointer(0);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
+    // Fold the actual output down only for a live stereo audition. A host
+    // bypass or an offline bounce must never contain even the release ramp.
+    const bool mono = auditionMono.load(std::memory_order_relaxed);
+    if (mono || monoMix.getCurrentValue()>0)
+    {
+        if (!r || hostBypass || !engine || isNonRealtime())
+            monoMix.setCurrentAndTargetValue(0);
+        else
+            monoMix.setTargetValue(mono && activeValues[bypass]==0 && activeValues[mix]>0
+                                   && !auditionDry.load(std::memory_order_relaxed) ? 1.0f : 0.0f);
+    }
     for (int start = 0; start < buffer.getNumSamples();)
     {
         const int n = juce::jmin(block, buffer.getNumSamples() - start);
@@ -355,6 +379,21 @@ void Processor::render(juce::AudioBuffer<float>& buffer, bool hostBypass)
             peak[1] = std::max(peak[1], std::abs(r ? r[j] : l[j]));
         }
         start += n;
+    }
+    // Keep the ordinary render loop free of monitor branches. Recompute peaks
+    // only during the temporary fold-down, including its short release.
+    if (r && (monoMix.isSmoothing() || monoMix.getCurrentValue()>0))
+    {
+        peak[0] = peak[1] = 0;
+        for (int i=0; i<buffer.getNumSamples(); ++i)
+        {
+            const float mid = l[i]*0.5f + r[i]*0.5f;
+            const float amount = monoMix.getNextValue();
+            l[i] = std::lerp(l[i],mid,amount);
+            r[i] = std::lerp(r[i],mid,amount);
+            peak[0] = std::max(peak[0],std::abs(l[i]));
+            peak[1] = std::max(peak[1],std::abs(r[i]));
+        }
     }
     spectrum.push(buffer);
     const auto publish = [](std::atomic<float>& slot,float value)
@@ -458,9 +497,14 @@ juce::uint64 Processor::soundSignature(const Values& values) const
 
 Processor::PresetStatus Processor::presetStatus() const
 {
-    const auto current = soundSignature(readValues());
+    // Avoid reading 358 values and locking the file model on each idle UI tick.
+    // Use the revisions from before the snapshot so concurrent edits invalidate it.
+    const auto parameters = parameterRevision.load(std::memory_order_acquire);
+    const auto files = correction.revision.load();
     const juce::ScopedLock lock(presetLock);
-    return {presetName,current!=presetBaseline};
+    if (!lastSignature || lastSignature->parameters!=parameters || lastSignature->files!=files)
+        lastSignature = SignatureCache{parameters,files,soundSignature(readValues())};
+    return {presetName,lastSignature->signature!=presetBaseline};
 }
 
 void Processor::rememberPreset(const juce::File& file,const Values& values)
@@ -498,9 +542,26 @@ void Processor::renameCurrentPreset(const juce::String& from,const juce::String&
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 
+void Processor::swapTuning(Values& other)
+{
+    // Message thread only. Snapshot the departing slot, including any changes
+    // from automation. Keep master routing, final gain and protection common.
+    const auto current = readValues();
+    ++tuningSequence;
+    const juce::ScopeGuard finish { [this]{ ++tuningSequence; } };
+    for (int i=0; i<numKeys; ++i)
+    {
+        const auto key = static_cast<Key>(i);
+        if (key==bypass || key==mix || key==output || key==ceiling) continue;
+        if (current[i]!=other[i]) setValue(state,key,other[i]);
+    }
+    other = current;
+}
+
 void Processor::restoreDefaults()
 {
     auditionDry.store(false);
+    auditionMono.store(false);
     for (int i=0; i<numKeys; ++i) setValue(state,(Key)i,defs[i].initial);
     correction.clear(irOn);
     correction.clear(ddcOn);
@@ -545,6 +606,7 @@ bool Processor::loadPreset(const juce::File& file)
     if (!xml || !restoreAudioState(*xml,values)) return false;
 
     auditionDry.store(false);
+    auditionMono.store(false);
     rememberPreset(file,values);
     return true;
 }

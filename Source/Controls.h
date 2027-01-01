@@ -91,9 +91,10 @@ struct Switch final : Component
         {
             if (k == bypass)
             {
-                filledButton(g,b.reduced(2),14,on ? muted : pink,over);
+                filledButton(g,b.reduced(2),14,on ? muted : dryRoute ? purple : pink,over);
                 icon(g,power,{ 16, b.getCentreY()-10,20,20 },white);
-                label(g,tr(*this,on ? "master.bypassed" : "master.active"), b.withTrimmedLeft(26),16,white,true);
+                label(g,tr(*this,on ? "master.bypassed" : dryRoute ? "path.bypassOff" : "master.active"),
+                      b.withTrimmedLeft(30),dryRoute && !on ? 14.5f : 16.0f,white,true);
                 return;
             }
             if (b.getWidth() > 70)
@@ -101,7 +102,7 @@ struct Switch final : Component
                 label(g,tr(*this,titleOf(k)),b.withTrimmedRight(48),14,emphasised ? ink : muted,true);
                 b = b.removeFromRight(47);
             }
-            const auto fill = on ? colour : Colour(0xffccc3d7);
+            const auto fill = on ? (waiting ? Colour(0xffad5227) : colour) : Colour(0xffccc3d7);
             const bool compact = getWidth() > 70;
             const float h = compact ? 20.0f : 24.0f;
             const auto track = b.withSizeKeepingCentre(compact ? 35.0f : 43.0f,h);
@@ -112,7 +113,8 @@ struct Switch final : Component
             g.fillEllipse(thumb.translated(0,1.5f));
             g.setColour(white);
             g.fillEllipse(thumb);
-            if (on) star(g,thumb.getCentreX(),thumb.getCentreY(),compact ? 5.0f : 6.5f,solid(colour));
+            if (on && waiting) label(g,"!",thumb,16,fill,true);
+            else if (on) star(g,thumb.getCentreX(),thumb.getCentreY(),compact ? 5.0f : 6.5f,solid(colour));
         })
     {
         button.setClickingTogglesState(true);
@@ -131,6 +133,7 @@ struct Switch final : Component
     }
     String inactiveHint;
     bool emphasised = true;
+    bool dryRoute = false, waiting = false;
     Action button;
     std::unique_ptr<State::ButtonAttachment> attachment;
 };
@@ -190,9 +193,9 @@ struct Control final : Component, private AsyncUpdater
         number.onEditorHide = [this]{ triggerAsyncUpdate(); };
         number.onTextChange = [this,&state]
         {
-            if (const auto value = parseValue(key,number.getText(),InputRange::reject); value && isEnabled())
+            if (const auto value = number.parse(number.getText()); value && isEnabled())
             {
-                const auto v = (float)slider.limitEdit(*value);
+                const auto v = *value;
                 if (key==leftGain || key==rightGain)
                 {
                     Slider::ScopedDragNotification gesture(slider);
@@ -289,6 +292,8 @@ struct Control final : Component, private AsyncUpdater
         slider.setTitle(name);
         const auto range = defs[key].format((float)slider.limitEdit(slider.getMinimum())) + " – "
                          + defs[key].format((float)slider.limitEdit(slider.getMaximum()));
+        editHint = name+"   ·   "+tr(*this,"input.range")+"  "+range+"   ·   "+tr(*this,"input.reset")
+                 +"  "+defs[key].format((float)slider.limitEdit(defs[key].initial));
         const auto help = isEnabled() ? name + "   " + range + "\n" + tr(*this,"hint.reset")
                                         + "   " + defs[key].format((float)slider.limitEdit(defs[key].initial))
                                       : tr(*this,"param.fixed");
@@ -323,7 +328,7 @@ struct Control final : Component, private AsyncUpdater
             label(g,name,b.removeFromBottom(20),14.5f,muted,true);
     }
 
-    String axis, inactiveHint;
+    String axis, inactiveHint, editHint;
     Key key;
     Type type;
     ParameterSlider slider;

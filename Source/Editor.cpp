@@ -7,6 +7,7 @@
 #include "PadCard.h"
 #include "PresetMenu.h"
 #include "Spectrum.h"
+#include "TuningCompare.h"
 
 namespace viperhost
 {
@@ -18,7 +19,7 @@ constexpr int column = 312, rackWidth = 732;
 
 void drawMonitor(Graphics& g)
 {
-    const Box monitor(20,91,274,349);
+    const Box monitor(20,91,274,389);
     g.setColour(ink.withAlpha(0.13f));
     g.fillRoundedRectangle(monitor.translated(0,3),20);
     g.setGradientFill(ColourGradient(monitorTop,monitor.getTopLeft(),monitorBottom,monitor.getBottomRight(),false));
@@ -52,10 +53,7 @@ void drawBackdrop(Graphics& g, int language, const String& hint)
     plate(g,{column,91,rackWidth,50},17,white,rim,2);
     drawMonitor(g);
 
-    plate(g,{20,454,274,194},20);
-    icon(g,equaliser,{40,471,20,20},purple);
-    label(g,translate(language,"master.title"),{69,464,72,34},18.5f,ink,true,Justification::centredLeft);
-    label(g,"ViPERDSP    /    ViPER4Host    " JucePlugin_VersionString, {20,650,274,27},13,muted,true);
+    plate(g,{20,492,274,156},20);
     label(g,hint,{column+6,650,rackWidth-12,27},13.5f,muted,false,Justification::centredLeft);
 }
 
@@ -78,7 +76,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     };
 
     explicit Panel(Processor& p)
-        : processor(p), spectrum(p.spectrum), preview(p.auditionDry), global(p.state,bypass,pink),
+        : processor(p), spectrum(p.spectrum), preview(p.auditionDry,false), mono(p.auditionMono,true),
+          global(p.state,bypass,pink),
           blend(p.state,mix,purple), volume(p.state,output,pink), presets(p)
     {
         setOpaque(true);
@@ -93,9 +92,17 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         put(meters,41,352,232,82);
         for (auto& peak : processor.peaks) peak.exchange(0);
         for (auto& reduction : processor.reductions) reduction.exchange(0);
-        put(preview,143,465,135,32);
-        put(blend,34,508,246,55);
-        put(volume,34,575,246,55);
+        put(correlation,41,434,130,34);
+        put(mono,181,435,95,32);
+        route.setComponentID("signalPath");
+        route.setBorderSize(BorderSize<int>(0));
+        route.setJustificationType(Justification::centredLeft);
+        put(route,58,502,84,32);
+        put(preview,143,502,135,32);
+        put(blend,34,537,246,49);
+        put(volume,34,590,246,49);
+        put(compare,20,650,274,29);
+        compare.beforeChange = [this]{ finishEdits(); };
         put(presets,421,15,188,44);
         presets.finishEdits = [this]{ finishEdits(); };
         put(browser.launch,615,15,150,44);
@@ -412,6 +419,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         languages.setSelectedId(look.language+1,dontSendNotification);
         languages.setTitle(tr(*this,"language.title"));
         presets.translateControl();
+        compare.refresh();
         spectrum.translateControl();
         global.button.setTitle(tr(*this,"master.bypass"));
         global.button.setTooltip(tr(*this,"hint.bypass"));
@@ -430,8 +438,10 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             tab->setBounds(left,96,roundToInt(x)-left,40);
         }
         preview.translateControl();
+        mono.translateControl();
+        correlation.translateControl();
+        updateMonitoring(true);
         meters.translateControl();
-        browser.update(true);
         blend.translateControl();
         volume.translateControl();
         for (auto& page : pages)
@@ -440,6 +450,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             for (auto& section : page.cards)
                 for (auto* card : section) card->translateControls();
         }
+        browser.update(true);
         refreshHint();
         repaint();
     }
@@ -455,6 +466,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         spectrum.update(hz);
         if (look.language != processor.language.load()) translateEditor();
         presets.update();
+        compare.update();
         const auto revision = processor.correction.revision.load();
         const bool filesChanged = rate != hz || revision != fileRevision;
         if (filesChanged)
@@ -475,17 +487,55 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
         }
         meters.update(processor.peaks);
         browser.update();
-        const bool wet = Processor::supportsRate(rate) && !global.button.getToggleState()
-                      && blend.slider.getValue()>0 && !processor.hostBypassed.load();
-        const bool canCompare = wet && !processor.isNonRealtime();
-        if (canCompare != preview.isEnabled()) setAvailable(preview,canCompare);
-        outputCard->update(processor.reductions,wet && !processor.auditionDry.load());
+        const bool wet = updateMonitoring(false);
+        outputCard->update(processor.reductions,wet);
         refreshHint();
+    }
+
+    bool updateMonitoring(bool translate)
+    {
+        const bool stereo = processor.getTotalNumOutputChannels()==2;
+        correlation.update(stereo ? spectrum.correlation() : std::nullopt);
+        const bool host = processor.hostBypassed.load();
+        const bool bypassed = global.button.getToggleState();
+        const bool dry = blend.slider.getValue()==0;
+        const bool online = Processor::supportsRate(rate);
+        const bool wet = online && !host && !bypassed && !dry;
+        const bool canListen = wet && !processor.isNonRealtime();
+        if (canListen!=preview.isEnabled()) setAvailable(preview,canListen);
+        if ((canListen && stereo)!=mono.isEnabled()) setAvailable(mono,canListen && stereo);
+        const bool audition = processor.auditionDry.load();
+        // The bypass and listen buttons already show their pressed states.
+        // Use the master heading only for a routing constraint outside them.
+        const String key = rate==0 ? "path.idle" : !online ? "path.rate" : host ? "path.host"
+                         : dry && !bypassed ? "path.dry" : "master.title";
+        const bool externalDry = key!="master.title" || audition;
+        if (!translate && key==signalPath && global.dryRoute==externalDry) return wet && !audition;
+        signalPath = key;
+        const bool normal = key=="master.title";
+        const auto text = tr(*this,key);
+        route.setText(text,dontSendNotification);
+        route.setTitle(text);
+        route.setFont(font(normal ? 18.5f : 14.5f,true));
+        route.setColour(Label::textColourId,normal ? ink : accentText(peach));
+        global.dryRoute = externalDry;
+        global.button.setDescription(audition ? tr(*this,"preview.active") : normal ? tr(*this,"hint.bypass") : text);
+        global.button.repaint();
+        repaint(34,502,109,32);
+        return wet && !audition;
     }
 
     void refreshHint()
     {
-        auto current = presets.notice();
+        String current;
+        if (auto* edit = dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()); edit && isParentOf(edit))
+            if (const auto* label = edit->findParentComponentOfClass<NumericLabel>())
+            {
+                if (!label->parse(edit->getText())) current = tr(*this,"input.invalid");
+                if (const auto* c = label->findParentComponentOfClass<Control>())
+                    current += (current.isEmpty() ? String() : String("    ")) + c->editHint;
+            }
+        if (current.isEmpty()) current = presets.notice();
         if (current.isEmpty()) current = tr(*this,hint());
         if (current != lastHint)
         {
@@ -496,11 +546,8 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     String hint() const
     {
+        if (compare.isMouseOver(true) || (compare.hasKeyboardFocus(true) && !isMouseOver(true))) return compare.hint();
         if (presets.isMouseOver(true)) return PresetMenu::hint;
-        if (auto* edit = dynamic_cast<TextEditor*>(Component::getCurrentlyFocusedComponent()); edit && isParentOf(edit))
-            if (const auto* label = edit->findParentComponentOfClass<NumericLabel>())
-                if (!parseValue(label->key,edit->getText(),InputRange::reject))
-                    return "input.invalid";
         if (browser.isVisible())
         {
             const auto* over = Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
@@ -509,12 +556,15 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             return "overview.navigation";
         }
         if (processor.auditionDry.load()) return "preview.releaseHint";
+        if (processor.auditionMono.load()) return "mono.hint";
+        if (Desktop::getInstance().getMainMouseSource().getComponentUnderMouse()==&correlation)
+            return "phase.hint";
         if (rate && !Processor::supportsRate(rate)) return "hint.unsupportedRate";
         if (Desktop::getInstance().getMainMouseSource().getComponentUnderMouse()==&meters)
             return meters.held[0]>0 || meters.held[1]>0 ? "meter.overloadHint"
                                                       : "meter.hint";
-        if (global.button.getToggleState()) return "hint.bypassed";
         if (processor.hostBypassed.load()) return "hint.hostBypass";
+        if (global.button.getToggleState()) return "hint.bypassed";
         if (blend.slider.getValue()==0) return "hint.dryOnly";
 
         // Use the existing footer for help, including when an inactive
@@ -526,6 +576,7 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
             if (over==&outputCard->meter) return "limiter.hint";
             if (over==outputCard || over->findParentComponentOfClass<OutputCard>()) return "help.ceiling";
             if (over==&preview) return "preview.hint";
+            if (over==&mono) return processor.getTotalNumOutputChannels()==2 ? "mono.hint" : "mono.single";
             if (over==&browser.launch) return "overview.countHint";
             const auto* parent = over->findParentComponentOfClass<Card>();
             if (parent && parent->toggle && over==&parent->toggle->button)
@@ -592,11 +643,13 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
 
     void paint(Graphics& g) override
     {
-        // Both live components sit entirely within the opaque monitor.
+        // The live displays sit entirely within the opaque monitor.
         // There is no need to lay out the toolbar and footer at 25 Hz.
-        if (Rectangle<int>(34,102,246,333).contains(g.getClipBounds()))
+        if (Rectangle<int>(34,102,246,368).contains(g.getClipBounds()))
             return drawMonitor(g);
         drawBackdrop(g,look.language,lastHint);
+        icon(g,signalPath=="master.title" ? equaliser : headphones,{34,508,20,20},
+             signalPath=="master.title" ? purple : accentText(peach));
         const bool valid = Processor::supportsRate(rate);
         if (!rate)
             label(g,tr(*this,"device.waiting"),{270,15,145,44},15,muted,true,Justification::centredLeft);
@@ -614,9 +667,13 @@ struct Editor::Panel final : Component, FileDragAndDropTarget, private Timer
     Processor& processor;
     Spectrum spectrum;
     Meters meters;
-    DryPreview preview;
+    CorrelationMeter correlation;
+    ListenButton preview,mono;
+    Label route;
+    String signalPath;
     Switch global;
     Control blend, volume;
+    TuningCompare compare { processor };
     PresetMenu presets;
     ComboBox languages;
     int rate = 0, currentPage = tonePage;

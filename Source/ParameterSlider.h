@@ -173,13 +173,17 @@ struct NumericLabel : juce::Label
         setEditable(true,true);
         setWantsKeyboardFocus(false);
     }
+    virtual std::optional<float> parse(const juce::String& text) const
+    {
+        return parseValue(key,text,InputRange::reject);
+    }
     void editorShown(juce::TextEditor* editor) override
     {
         Label::editorShown(editor);
         const auto normal = editor->findColour(juce::TextEditor::textColourId);
         editor->onTextChange = [this,editor,normal]
         {
-            const auto colour = parseValue(key,editor->getText(),InputRange::reject) ? normal : juce::Colour(0xffb12e4e);
+            const auto colour = parse(editor->getText()) ? normal : juce::Colour(0xffb12e4e);
             editor->setColour(juce::TextEditor::textColourId,colour);
             editor->applyColourToAllText(colour);
         };
@@ -190,6 +194,12 @@ struct NumericLabel : juce::Label
 struct ValueLabel final : NumericLabel
 {
     explicit ValueLabel(ParameterSlider& s) : NumericLabel(s.key), slider(s) {}
+    std::optional<float> parse(const juce::String& text) const override
+    {
+        const auto value = NumericLabel::parse(text);
+        if (!value || slider.limitEdit(*value)!=*value) return {};
+        return value;
+    }
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (e.mods.isLeftButtonDown() && isEnabled() && !isBeingEdited())

@@ -136,6 +136,14 @@ struct EffectBrowser final : Component
                 e->status = state;
                 e->reason = reason;
                 e->translateControl();
+                if (card.toggle)
+                {
+                    auto& toggle = *card.toggle;
+                    toggle.waiting = e->blocked();
+                    toggle.button.setDescription(e->jump.getDescription());
+                    toggle.button.setTooltip(e->jump.getTitle()+"\n"+e->jump.getTooltip());
+                    toggle.button.repaint();
+                }
                 e->jump.repaint();
             }
             total += state==Status::on || e->blocked();

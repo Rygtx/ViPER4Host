@@ -15,8 +15,9 @@ void listeningTests(bool screenshots, bool nativeWindow)
 
     monitorTests(fx,*editor,screenshots);
     auto& panel = *editor->getChildComponent(0);
+    auto& ab = *dynamic_cast<ui::TuningCompare*>(find(panel,"tuningCompare"));
     auto& browser = *dynamic_cast<ui::EffectBrowser*>(find(panel,"effectBrowser"));
-    auto& preview = *dynamic_cast<ui::DryPreview*>(find(panel,"dryPreview"));
+    auto& preview = *dynamic_cast<ui::ListenButton*>(find(panel,"dryPreview"));
     auto& meters = *dynamic_cast<ui::Meters*>(find(panel,"outputPeak"));
     auto& langs = *dynamic_cast<ComboBox*>(find(panel,"language"));
     auto* presets = dynamic_cast<Button*>(find(panel,"presets"));
@@ -33,6 +34,36 @@ void listeningTests(bool screenshots, bool nativeWindow)
         check(editor->getComponentAt(centre)==&c,"Obscured "+c.getComponentID());
     };
     check(browser.entries.size()==25 && browser.count==0,"Unexpected initial effect count");
+    {
+        const auto original = fx.readValues();
+        ab.capture.onClick();
+        check(ab.other && ab.b.getToggleState() && original==fx.readValues(),"A/B capture edited sound");
+        setValue(fx.state,eq31_7,3.5f);
+        setValue(fx.state,bassGain,1.5f);
+        setValue(fx.state,output,-3);
+        setValue(fx.state,ceiling,-2);
+        setValue(fx.state,mix,75);
+        setValue(fx.state,bypass,1);
+        const auto changed = fx.readValues();
+        GestureCount bass(*fx.state.getParameter("bassGain")), master(*fx.state.getParameter("output"));
+        ab.a.onClick();
+        ab.a.onClick();
+        auto expected = original;
+        for (auto k : {mix,bypass,output,ceiling}) expected[k]=changed[k];
+        check(expected==fx.readValues() && bass.complete(1) && master.complete(0),"A/B shared controls or gestures");
+        setValue(fx.state,room,66);
+        ab.b.onClick();
+        check(changed==fx.readValues() && bass.complete(2),"Return to B");
+        ab.a.onClick();
+        check(fx.readValues()[room]==66 && bass.complete(3),"Lost A edits");
+        ab.finish.onClick();
+        check(!ab.other && fx.readValues()[room]==66,"End A/B changed audio");
+        ab.capture.onClick();
+        fx.restoreDefaults();
+        ab.a.onClick();
+        check(!ab.other && fx.readValues()==original,"Stale A/B after reset");
+        std::cout<<"A/B capture, independent edits, host gestures, shared master and invalidation passed"<<std::endl;
+    }
     for (auto* entry : browser.entries)
         check(ui::effectHelp(entry->card.key).isNotEmpty(),"Missing effect help for "+entry->jump.getComponentID());
     setValue(fx.state,clarityOn,1);
@@ -46,6 +77,15 @@ void listeningTests(bool screenshots, bool nativeWindow)
     {
         langs.setSelectedId(lang,sendNotificationSync);
         fits(style::tr(panel,"master.title"),18.5f,72);
+        for (auto key : {"ab.start","ab.end"}) fits(style::tr(panel,key),13.5f,130);
+        for (auto key : {"ab.startHint","ab.swapHint","ab.endHint"}) fits(style::tr(panel,key),13.5f,720,false);
+        for (auto key : {"path.host","path.dry","path.idle","path.rate"})
+            fits(style::tr(panel,key),14.5f,84);
+        fits(style::tr(panel,"path.bypassOff"),14.5f,79);
+        fits(style::tr(panel,"phase.title"),13.5f,85);
+        fits("-1.00",14,48);
+        for (auto key : {"mono.hold","mono.active"}) fits(style::tr(panel,key),13.5f,91);
+        for (auto key : {"mono.hint","phase.hint"}) fits(style::tr(panel,key),13.5f,720,false);
         fits(preview.getTitle(),13.5f,preview.getWidth()-27);
         fits(style::tr(panel,"preview.active"),13.5f,preview.getWidth()-27);
         fits(browser.launch.getTitle(),15,browser.launch.getWidth()-84);
@@ -62,6 +102,15 @@ void listeningTests(bool screenshots, bool nativeWindow)
             editor->setSize(width,width*680/1064);
             check(editor->getWidth()==width && editor->getHeight()==width*680/1064,"Peer resized editor");
             accessible(preview);
+            accessible(ab.capture);
+            ab.capture.onClick();
+            accessible(ab.a);
+            accessible(ab.b);
+            accessible(ab.finish);
+            if (screenshots && width==1064) snapshot(*editor,"tuning-"+String(lang)+".png");
+            ab.finish.onClick();
+            accessible(*find(panel,"monoPreview"));
+            accessible(*find(panel,"correlation"));
             accessible(meters);
             accessible(browser.launch);
             accessible(*presets);

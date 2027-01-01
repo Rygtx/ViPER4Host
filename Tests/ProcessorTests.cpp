@@ -7,6 +7,7 @@
 #include "PadCard.h"
 #include "PresetMenu.h"
 #include "Spectrum.h"
+#include "TuningCompare.h"
 #include <viper/utils/MultiBiquad.h>
 #include <viper/utils/MinPhaseIIRCoeffs.h>
 #include <chrono>
@@ -751,6 +752,8 @@ void plotTests(Processor& fx, Component& editor)
         setValue(fx.state,filterType,shape);
         check(q->getMaximum()==5 && q->getValue()==5 && qText->getText()=="5.0","Shelf range");
         check(fx.readValues()[filterQ]==8,"Editor overwrote Q");
+        qText->setText("6.0",sendNotificationSync);
+        check(qText->getText()=="5.0" && fx.readValues()[filterQ]==8,"Out-of-range shelf input lost peak Q");
         setValue(fx.state,filterType,0);
         check(q->getValue()==8 && q->getMaximum()==8,"Peak Q restoration");
     }
@@ -992,6 +995,31 @@ void previewAudio(Processor& fx)
 
 // Measure the editor work caused by a live analyser and meter refresh.
 // Both use the same clip and software renderer for repeatable comparisons.
+void statusBenchmark(Processor& fx)
+{
+    // Exercise the same query as the preset name and unsaved-change indicator.
+    // Also include a continuously automated parameter, which invalidates the cache.
+    for (const bool automate : {false,true})
+    {
+        constexpr int n = 25000;
+        std::array<double,5> costs {};
+        for (auto& cost : costs)
+        {
+            int edits = 0;
+            const auto start = Time::getMillisecondCounterHiRes();
+            for (int i=0;i<n;++i)
+            {
+                if (automate) setValue(fx.state,output,i%2 ? -1.0f : 0.0f);
+                edits += fx.presetStatus().modified;
+            }
+            cost = 1.0e6*(Time::getMillisecondCounterHiRes()-start)/n;
+            check(edits==(automate ? n/2 : 0),"Stale preset indicator");
+        }
+        std::sort(costs.begin(),costs.end());
+        std::cout<<"preset "<<(automate ? "automated" : "idle")<<" "<<costs[2]<<" ns"<<std::endl;
+    }
+}
+
 void editorBenchmark(Processor& fx)
 {
     fx.prepareToPlay(48000,512);
@@ -1174,6 +1202,11 @@ try
 {
     juce::ScopedJuceInitialiser_GUI gui;
     viperhost::Processor processor;
+    if (argc > 1 && juce::String(argv[1]) == "--benchmark-status")
+    {
+        statusBenchmark(processor);
+        return 0;
+    }
     if (argc > 1 && juce::String(argv[1]) == "--benchmark-ui")
     {
         editorBenchmark(processor);
@@ -1207,6 +1240,7 @@ try
     tapTests();
     spectrumTests(processor);
     spectrumAccuracyTests();
+    stereoMonitorTests();
     listeningTests(argc > 1 && juce::String(argv[1]) == "--screenshots",false);
     editorTests(processor,argc > 1 && juce::String(argv[1]) == "--screenshots");
     processor.releaseResources();

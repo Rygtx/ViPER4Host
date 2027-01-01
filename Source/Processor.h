@@ -55,6 +55,8 @@ public:
     bool savePreset(const juce::File&);
     bool loadPreset(const juce::File&);
     void restoreDefaults();
+    // Editor A/B exchanges are deliberate parameter edits. No new host state.
+    void swapTuning(Values& other);
     struct PresetStatus
     {
         juce::String name;
@@ -76,6 +78,7 @@ public:
     std::atomic<int> currentRate { 0 };
     // Momentary editor audition. Never serialised or exposed to automation.
     std::atomic<bool> auditionDry { false };
+    std::atomic<bool> auditionMono { false };
     static bool supportsRate(int rate) { return rate >= 44100 && rate <= 192000; }
 
 private:
@@ -88,6 +91,12 @@ private:
     juce::CriticalSection presetLock;
     juce::String presetName;
     juce::uint64 presetBaseline = 0, defaultBaseline = 0;
+    struct SignatureCache
+    {
+        unsigned parameters, files;
+        juce::uint64 signature;
+    };
+    mutable std::optional<SignatureCache> lastSignature;
     PresetVersion savedVersion;
     void render(juce::AudioBuffer<float>&, bool);
     void updateOutput(bool snap);
@@ -95,13 +104,14 @@ private:
     void parameterChanged(const juce::String&, float) override;
     std::array<std::atomic<float>*, numKeys> raw {};
     std::atomic<unsigned> parameterRevision { 0 };
+    std::atomic<unsigned> tuningSequence { 0 };
     unsigned appliedRevision = 0;
     Values activeValues {};
     std::unique_ptr<ViPER> engine;
     std::vector<float> frames;
     std::array<std::array<float, latency>, 2> dry {};
     int writeIndex = 0;
-    juce::SmoothedValue<float> wetMix, leftTrim, rightTrim;
+    juce::SmoothedValue<float> wetMix, leftTrim, rightTrim, monoMix;
     void updateMix(bool reset) noexcept;
     bool auditioning = false;
     std::array<OutputLimiter, 2> limiters;

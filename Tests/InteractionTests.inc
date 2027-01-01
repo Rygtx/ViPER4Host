@@ -277,6 +277,8 @@ void interactionTests(Processor& fx,Component& editor,bool screenshots)
         first.number.setText("20 kHz",sendNotificationSync);
         check(get(a)==previous,"Out-of-range crossover was applied");
         first.number.setText("19 kHz",sendNotificationSync);
+        check(get(a)==previous && get(b)==hz && !first.number.parse("19 kHz"),"Invalid split silently clamped");
+        first.number.setText(String((int)hz-1)+" Hz",sendNotificationSync);
         check(get(a)==hz-1 && get(b)==hz,"Typing a split moved its neighbour");
         first.slider.nudge(1);
         check(get(a)==hz-1,"Keyboard crossed a split");

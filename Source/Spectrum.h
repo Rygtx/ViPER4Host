@@ -1,6 +1,7 @@
 #pragma once
 #include "SpectrumTap.h"
 #include "Controls.h"
+#include <cstring>
 #include <viper/utils/pffft.h>
 
 namespace viperhost::ui
@@ -49,6 +50,7 @@ public:
     int selectedColumn() const { return cursor; }
 
     bool hasReference() const { return comparing; }
+    std::optional<float> correlation() const { return stereo; }
     String referenceHint() const
     {
         return comparing ? "spectrum.clearHint" : reference.isEnabled() ? "spectrum.captureHint" : "spectrum.empty";
@@ -95,10 +97,16 @@ public:
             tap.discardWindow();
         }
 
+        const auto* l = samples.getReadPointer(0);
+        const auto* r = samples.getReadPointer(1);
+        const bool identical = fresh && std::memcmp(l,r,size*sizeof(float))==0;
+        stereo = fresh ? phaseCorrelation(l,r,size) : std::nullopt;
         for (int ch=0; ch<2; ++ch)
         {
             const bool active = fresh && fft && samples.getMagnitude(ch,0,size) > 0;
-            if (active) analyse(samples.getReadPointer(ch));
+            // Host mono and a settled mono audition have identical FFTs.
+            // Keep the visual decay independent when entering mono.
+            if (active && !(identical && ch==1)) analyse(samples.getReadPointer(ch));
             for (int i=0; i<=width; ++i)
             {
                 auto& last = levels[ch][i];
@@ -378,6 +386,26 @@ private:
         return juce::jlimit(floorDb,0.0f,juce::Decibels::gainToDecibels(peak,floorDb));
     }
 
+    static std::optional<float> phaseCorrelation(const float* l,const float* r,int n)
+    {
+        // Normalised zero-lag correlation, removing DC on both channels.
+        // Double sums retain precision with quiet audio on a DC offset.
+        double a=0,b=0,aa=0,bb=0,ab=0;
+        for (int i=0;i<n;++i)
+        {
+            const double x=l[i], y=r[i];
+            a+=x; b+=y;
+            aa+=x*x; bb+=y*y; ab+=x*y;
+        }
+        aa-=a*a/n;
+        bb-=b*b/n;
+        ab-=a*b/n;
+        // Avoid an unstable reading on silence or on a single active side.
+        if (!(aa>n*1.0e-8 && bb>n*1.0e-8)) return {};
+        return static_cast<float>(std::clamp(ab/std::sqrt(aa*bb),-1.0,1.0));
+    }
+
+    std::optional<float> stereo;
     SpectrumTap& tap;
     Action reference { "spectrum.capture",[this](Graphics& g,Box b,bool over,bool active)
     {

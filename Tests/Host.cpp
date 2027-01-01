@@ -11,7 +11,7 @@ int main(int argc, char** argv)
 try
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    check(argc == 3, "usage: ViPER4HostTestHost <VST|VST3> <file>");
+    check(argc == 3 || argc == 5, "usage: ViPER4HostTestHost <VST|VST3> <file> [--save-state|--check-state <fixture>]");
     juce::AudioPluginFormatManager manager;
     juce::addDefaultFormatsToManager(manager);
     juce::OwnedArray<juce::PluginDescription> plugins;
@@ -126,6 +126,57 @@ try
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor(fx.createEditorIfNeeded());
         check(editor && editor->getWidth() > 500, "Cannot open editor");
+    }
+    // Cross-build compatibility: run these modes in separate processes so the
+    // host cannot reuse a module already loaded under the same plugin ID.
+    if (argc==5)
+    {
+        const auto path = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[4]));
+        const auto mode = juce::String(argv[3]);
+        const bool save = mode=="--save-state";
+        check(save || mode=="--check-state","Unknown fixture mode");
+        auto xml = save ? std::make_unique<juce::XmlElement>("HostState") : juce::parseXML(path);
+        check(xml && xml->hasTagName("HostState"),"Missing state fixture");
+        if (save)
+        {
+            check(!path.exists(),"Use a new fixture path");
+            for (int i=0;i<parameterCount;++i)
+                fx.getParameters()[i]->setValueNotifyingHost(float((37*i+9)%101)/100);
+            fx.getStateInformation(state);
+            xml->setAttribute("state",state.toBase64Encoding());
+        }
+        else
+        {
+            check(xml->getNumChildElements()==parameterCount &&
+                  state.fromBase64Encoding(xml->getStringAttribute("state")),"Invalid fixture");
+        }
+        // Do not read the source wrapper's cached automation input (e.g. 0.09
+        // for a switch). Both builds must decode the chunk into a fresh instance.
+        auto recalled = manager.createPluginInstance(*plugins[0],48000.0,512,error);
+        check(recalled!=nullptr,"Cannot create recall instance "+error);
+        recalled->prepareToPlay(48000.0,512);
+        recalled->setStateInformation(state.getData(),(int)state.getSize());
+        int changed = 0;
+        for (int i=0;i<parameterCount;++i)
+        {
+            auto& p = *recalled->getParameters()[i];
+            if (std::abs(initial[i]-p.getValue())>1.0e-5f) ++changed;
+            auto* node = save ? xml->createNewChildElement("Parameter") : xml->getChildElement(i);
+            if (save)
+            {
+                node->setAttribute("name",p.getName(64));
+                node->setAttribute("default",initial[i]);
+                node->setAttribute("value",p.getValue());
+            }
+            else check(node->getStringAttribute("name")==p.getName(64)
+                    && std::abs(node->getDoubleAttribute("default",-1)-initial[i])<1.0e-5
+                    && std::abs(node->getDoubleAttribute("value",-1)-p.getValue())<1.0e-5,
+                    "Incompatible state at index "+juce::String(i)+" / "+p.getName(64));
+        }
+        recalled->releaseResources();
+        check(changed>parameterCount/2,"Fixture did not restore a non-default sound");
+        if (save) check(xml->writeTo(path),"Fixture write failed");
+        std::cout<<(save ? "Saved" : "Verified")<<" state for "<<parameterCount<<" parameters"<<std::endl;
     }
     fx.releaseResources();
     std::cout << "Scan, processing, automation, state and editor passed" << std::endl;

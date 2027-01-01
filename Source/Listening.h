@@ -5,20 +5,21 @@ namespace viperhost::ui
 {
 // A press is deliberately transient. Never mimic a bypass parameter edit:
 // a host might record it or overwrite it with automation during the hold.
-struct DryPreview final : Button
+struct ListenButton final : Button
 {
-    explicit DryPreview(std::atomic<bool>& flag) : Button("dryPreview"), dry(flag)
+    ListenButton(std::atomic<bool>& flag, bool foldDown) :
+        Button(foldDown ? "monoPreview" : "dryPreview"), heldFlag(flag), mono(foldDown)
     {
-        setComponentID("dryPreview");
+        setComponentID(getName());
         setMouseCursor(MouseCursor::PointingHandCursor);
         setWantsKeyboardFocus(true);
     }
-    ~DryPreview() override { dry.store(false); }
+    ~ListenButton() override { heldFlag.store(false); }
 
     void setHeld(bool on)
     {
         const bool active = on && isEnabled();
-        if (dry.exchange(active) != active)
+        if (heldFlag.exchange(active) != active)
             repaint();
     }
     void mouseDown(const MouseEvent& e) override
@@ -31,14 +32,14 @@ struct DryPreview final : Button
     void enablementChanged() override { if (!isEnabled()) setHeld(false); repaint(); }
     bool keyPressed(const KeyPress& k) override
     {
-        if (k == KeyPress::escapeKey && dry.load()) { setHeld(false); return true; }
+        if (k == KeyPress::escapeKey && heldFlag.load()) { setHeld(false); return true; }
         if (k != KeyPress::spaceKey || k.getModifiers().isAnyModifierKeyDown()) return false;
         setHeld(true);
         return true;
     }
     bool keyStateChanged(bool) override
     {
-        if (dry.load() && !isMouseButtonDown() && !KeyPress::isKeyCurrentlyDown(KeyPress::spaceKey))
+        if (heldFlag.load() && !isMouseButtonDown() && !KeyPress::isKeyCurrentlyDown(KeyPress::spaceKey))
         {
             setHeld(false);
             return true;
@@ -47,20 +48,72 @@ struct DryPreview final : Button
     }
     void translateControl()
     {
-        setTitle(tr(*this,"preview.hold"));
-        setTooltip(tr(*this,"preview.hint"));
+        setTitle(tr(*this,mono ? "mono.hold" : "preview.hold"));
+        setTooltip(tr(*this,mono ? "mono.hint" : "preview.hint"));
     }
     void paintButton(Graphics& g,bool over,bool) override
     {
         auto b = getLocalBounds().toFloat().reduced(1.5f);
-        const bool held = dry.load();
+        const bool held = heldFlag.load();
+        if (mono)
+        {
+            const auto edge = hasKeyboardFocus(false) ? white : channels[1].withAlpha(over ? 0.9f : 0.45f);
+            plate(g,b,9,held ? channels[1] : white.withAlpha(over ? 0.16f : 0.07f),edge,0);
+            label(g,held ? tr(*this,"mono.active") : getTitle(),b,13.5f,held ? ink : white,true);
+            return;
+        }
         const auto col = held ? white : isEnabled() ? accentText(purple) : muted;
         plate(g,b,10,held ? solid(purple) : wash(purple,over ? 0.15f : 0.075f),
               hasKeyboardFocus(false) ? purple : wash(purple,0.25f),0);
         icon(g,headphones,{10,8,16,16},col);
         label(g,tr(*this,held ? "preview.active" : "preview.hold"),b.withTrimmedLeft(22),13.5f,col,true);
     }
-    std::atomic<bool>& dry;
+    std::atomic<bool>& heldFlag;
+    const bool mono;
+};
+
+struct CorrelationMeter final : Component, SettableTooltipClient
+{
+    CorrelationMeter() { setComponentID("correlation"); }
+    void translateControl()
+    {
+        setTitle(tr(*this,"phase.title"));
+        setTooltip(tr(*this,"phase.hint"));
+        repaint();
+    }
+    static String format(int value)
+    {
+        if (value==missing) return String(u8"—");
+        return (value>0 ? "+" : "") + String(0.01*value,2);
+    }
+    void update(std::optional<float> correlation)
+    {
+        const int next = correlation ? roundToInt(*correlation*100) : missing;
+        if (next==reading) return;
+        reading = next;
+        setDescription(format(reading));
+        repaint();
+    }
+    void paint(Graphics& g) override
+    {
+        const float w = (float)getWidth();
+        const Colour warn(0xffffab8c);
+        label(g,getTitle(),{0,0,w-45,22},13.5f,monitorText,true,Justification::centredLeft);
+        label(g,format(reading),{w-48,0,48,22},14,reading<0 ? warn : white,true,Justification::centredRight);
+        const auto bar = Box(3,25,w-6,4);
+        const float mid = bar.getCentreX();
+        g.setColour(white.withAlpha(0.18f));
+        g.fillRoundedRectangle(bar,2);
+        g.setColour(monitorText);
+        g.fillRect(mid-0.5f,23.0f,1.0f,8.0f);
+        if (reading==missing) return;
+        const float x = mid+reading*bar.getWidth()/200.0f;
+        g.setColour(reading<0 ? warn : channels[1]);
+        g.fillRect(std::min(mid,x),bar.getY(),std::abs(x-mid),bar.getHeight());
+        g.fillEllipse(x-3,24,6,6);
+    }
+    static constexpr int missing = 101;
+    int reading = missing;
 };
 
 // Front-panel peak hold, independent of the host's audio and parameter state.
